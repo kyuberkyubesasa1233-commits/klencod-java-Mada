@@ -29,6 +29,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -41,8 +42,11 @@ import android.widget.Toast;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
 
@@ -68,6 +72,14 @@ public class MainActivity extends Activity {
     public static final int COLOR_ERROR = Color.parseColor("#F87171");
     public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
     public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
+
+    // ألوان مميزة للغرف وحقول الدردشة العالمية
+    private static final int COLOR_ROOM_LOCAL_BG = Color.parseColor("#132636");
+    private static final int COLOR_ROOM_LOCAL_BORDER = Color.parseColor("#2DD4BF");
+    private static final int COLOR_ROOM_IRAQ_BG = Color.parseColor("#1A233A");
+    private static final int COLOR_ROOM_IRAQ_BORDER = Color.parseColor("#38BDF8");
+    private static final int COLOR_ROOM_BAGHDAD_BG = Color.parseColor("#261C38");
+    private static final int COLOR_ROOM_BAGHDAD_BORDER = Color.parseColor("#A78BFA");
 
     // إعدادات إرسال البريد المباشر عبر Gmail SMTP
     private static final String SMTP_SENDER_EMAIL = "r5tr123300@gmail.com";
@@ -110,6 +122,11 @@ public class MainActivity extends Activity {
     private FrameLayout mainTabContentContainer;
     private LinearLayout bottomNavBar;
 
+    // الغرفة المفتوحة حالياً داخل الدردشة العالمية (null = قائمة الغرف الرئيسية)
+    private String activeGlobalRoomTag = null;
+    private final Map<String, Integer> roomOnlineCounts = new HashMap<String, Integer>();
+    private final Map<String, StringBuilder> roomMessagesStore = new HashMap<String, StringBuilder>();
+
     // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
     private String pendingFirstName = "";
     private String pendingLastName = "";
@@ -127,7 +144,14 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // ضبط استجابة الكيبورد بحيث يدفع المحتوى وشريط الكتابة للأعلى ولا يخفيه
+        getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        );
+
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        initGlobalRoomsState();
 
         screenContainer = new FrameLayout(this);
         screenContainer.setBackgroundColor(COLOR_BG);
@@ -145,6 +169,31 @@ public class MainActivity extends Activity {
             showMainAppShell(TAB_CHATS);
         } else {
             showWelcomeScreen();
+        }
+    }
+
+    private void initGlobalRoomsState() {
+        roomOnlineCounts.put("#دردشه محليه", 148);
+        roomOnlineCounts.put("#العراق", 412);
+        roomOnlineCounts.put("#بغداد", 265);
+
+        if (!roomMessagesStore.containsKey("#دردشه محليه")) {
+            roomMessagesStore.put("#دردشه محليه", new StringBuilder(
+                    "نور العراق|05:40 م|أهلاً بالجميع في الدردشة المحلية، شاركونا أخباركم وسوالفكم.\n"
+                            + "ليث المياحي|05:44 م|مساء الخير شباب، الأجواء اليوم حلوة والكل متواجد."
+            ));
+        }
+        if (!roomMessagesStore.containsKey("#العراق")) {
+            roomMessagesStore.put("#العراق", new StringBuilder(
+                    "حيدر البصري|05:31 م|حياكم الله في غرفة #العراق العالمية، من أي محافظة متواجدين اليوم؟\n"
+                            + "مروة الكاظمية|05:37 م|من بغداد، منورين جميعاً."
+            ));
+        }
+        if (!roomMessagesStore.containsKey("#بغداد")) {
+            roomMessagesStore.put("#بغداد", new StringBuilder(
+                    "مصطفى الكرادة|05:48 م|هلا بأهل بغداد وكل من يمر من هنا، دردشة مفتوحة للجميع.\n"
+                            + "سارة المنصور|05:51 م|مساء الورد، شلونكم أهل بغداد؟"
+            ));
         }
     }
 
@@ -1405,14 +1454,219 @@ public class MainActivity extends Activity {
                 break;
             case TAB_CHATS:
             default:
-                mainTabContentContainer.addView(buildChatsTabView());
+                if (activeGlobalRoomTag != null) {
+                    mainTabContentContainer.addView(buildGlobalRoomConversationView(activeGlobalRoomTag));
+                } else {
+                    mainTabContentContainer.addView(buildChatsRoomsHubView());
+                }
                 break;
         }
     }
 
-    // ==================== تبويب الدردشة ====================
-    private View buildChatsTabView() {
+    // ==================== تبويب الدردشة: حقول الغرف العالمية المميزة ====================
+    private View buildChatsRoomsHubView() {
         String handle = prefs.getString(KEY_USERNAME, "@mada_user");
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(16), dp(36), dp(16), dp(22));
+
+        // رأس صفحة الدردشة
+        LinearLayout topHeader = new LinearLayout(this);
+        topHeader.setOrientation(LinearLayout.HORIZONTAL);
+        topHeader.setGravity(Gravity.CENTER_VERTICAL);
+        topHeader.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        topHeader.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView titleView = new TextView(this);
+        titleView.setText("الدردشة العالمية");
+        titleView.setTextColor(COLOR_TEXT_PRIMARY);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+
+        TextView subtitleView = new TextView(this);
+        subtitleView.setText("اختر حقلاً للدخول المباشر إلى المحادثة ومشاهدة المتصلين");
+        subtitleView.setTextColor(COLOR_TEXT_SECONDARY);
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        addTopMargin(subtitleView, 3);
+
+        titleCol.addView(titleView);
+        titleCol.addView(subtitleView);
+
+        TextView userChip = new TextView(this);
+        userChip.setText(handle);
+        userChip.setTextColor(COLOR_ACCENT);
+        userChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        userChip.setTypeface(Typeface.DEFAULT_BOLD);
+        userChip.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_ACCENT, dp(12), 1));
+        userChip.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        topHeader.addView(titleCol);
+        topHeader.addView(userChip);
+        root.addView(topHeader);
+
+        // عنوان قسم الحقول
+        TextView sectionLabel = new TextView(this);
+        sectionLabel.setText("غرف الدردشة المفتوحة");
+        sectionLabel.setTextColor(COLOR_TEXT_SECONDARY);
+        sectionLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        sectionLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams secParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        secParams.setMargins(dp(4), dp(18), 0, dp(10));
+        sectionLabel.setLayoutParams(secParams);
+        root.addView(sectionLabel);
+
+        // الحقل الأول: #دردشه محليه
+        root.addView(createFeaturedGlobalRoomCard(
+                "#دردشه محليه",
+                "مساحة تفاعلية سريعة للتواصل اليومي والأجواء المحلية",
+                "مباشر",
+                COLOR_ROOM_LOCAL_BG,
+                COLOR_ROOM_LOCAL_BORDER,
+                Color.parseColor("#2DD4BF")
+        ));
+
+        // الحقل الثاني: #العراق
+        LinearLayout iraqCard = createFeaturedGlobalRoomCard(
+                "#العراق",
+                "تجمع أبناء المحافظات كافة في دردشة عامة نابضة بالحياة",
+                "الأكثر نشاطاً",
+                COLOR_ROOM_IRAQ_BG,
+                COLOR_ROOM_IRAQ_BORDER,
+                COLOR_ACCENT
+        );
+        addTopMargin(iraqCard, 12);
+        root.addView(iraqCard);
+
+        // الحقل الثالث: #بغداد
+        LinearLayout baghdadCard = createFeaturedGlobalRoomCard(
+                "#بغداد",
+                "غرفة العاصمة للتعارف والنقاشات الحية لحظة بلحظة",
+                "نشط الآن",
+                COLOR_ROOM_BAGHDAD_BG,
+                COLOR_ROOM_BAGHDAD_BORDER,
+                Color.parseColor("#C4B5FD")
+        );
+        addTopMargin(baghdadCard, 12);
+        root.addView(baghdadCard);
+
+        scroll.addView(root);
+        return scroll;
+    }
+
+    private LinearLayout createFeaturedGlobalRoomCard(
+            final String hashtagTitle,
+            String description,
+            String tagBadgeText,
+            int bgColor,
+            int borderColor,
+            int accentColor
+    ) {
+        int onlineCount = roomOnlineCounts.containsKey(hashtagTitle) ? roomOnlineCounts.get(hashtagTitle) : 100;
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(createCardDrawable(bgColor, borderColor, dp(20), 2));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        // الصف العلوي: الهاشتاغ + شارة الحالة
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hashtagView = new TextView(this);
+        hashtagView.setText(hashtagTitle);
+        hashtagView.setTextColor(COLOR_TEXT_PRIMARY);
+        hashtagView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        hashtagView.setTypeface(Typeface.DEFAULT_BOLD);
+        hashtagView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView statusPill = new TextView(this);
+        statusPill.setText("● " + tagBadgeText);
+        statusPill.setTextColor(accentColor);
+        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        statusPill.setTypeface(Typeface.DEFAULT_BOLD);
+        statusPill.setBackground(createCardDrawable(COLOR_INPUT_BG, borderColor, dp(12), 1));
+        statusPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+
+        topRow.addView(hashtagView);
+        topRow.addView(statusPill);
+        card.addView(topRow);
+
+        // الوصف المختصر
+        TextView descView = new TextView(this);
+        descView.setText(description);
+        descView.setTextColor(COLOR_TEXT_SECONDARY);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        addTopMargin(descView, 7);
+        card.addView(descView);
+
+        // الصف السفلي: عدد الموجودين والمتصلين + زر الدخول للدردشة العالمية
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        addTopMargin(bottomRow, 14);
+
+        TextView onlineCounter = new TextView(this);
+        onlineCounter.setText("👥 " + onlineCount + " موجود ومتصل");
+        onlineCounter.setTextColor(COLOR_SUCCESS);
+        onlineCounter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        onlineCounter.setTypeface(Typeface.DEFAULT_BOLD);
+        onlineCounter.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
+        onlineCounter.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1f));
+
+        TextView enterBtn = new TextView(this);
+        enterBtn.setText("دخول الدردشة ←");
+        enterBtn.setTextColor(COLOR_ON_ACCENT);
+        enterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        enterBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        enterBtn.setBackground(createCardDrawable(accentColor, accentColor, dp(12), 0));
+        enterBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+
+        bottomRow.addView(onlineCounter);
+        bottomRow.addView(spacer);
+        bottomRow.addView(enterBtn);
+        card.addView(bottomRow);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                activeGlobalRoomTag = hashtagTitle;
+                switchMainTab(TAB_CHATS);
+            }
+        });
+
+        return card;
+    }
+
+    // ==================== شاشة المحادثة العالمية بأسلوب التليجرام ====================
+    private View buildGlobalRoomConversationView(final String roomTag) {
+        String firstName = prefs.getString(KEY_FIRST_NAME, "");
+        String lastName = prefs.getString(KEY_LAST_NAME, "");
+        final String currentSenderName = TextUtils.isEmpty((firstName + " " + lastName).trim())
+                ? prefs.getString(KEY_USERNAME, "@mada_user")
+                : (firstName + " " + lastName).trim();
+
+        int onlineCount = roomOnlineCounts.containsKey(roomTag) ? roomOnlineCounts.get(roomTag) : 120;
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1422,72 +1676,124 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
+        // شريط علوي للغرفة بأسلوب التليجرام
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(COLOR_SURFACE);
-        topBar.setPadding(dp(16), dp(36), dp(16), dp(14));
+        topBar.setPadding(dp(12), dp(34), dp(12), dp(12));
 
-        TextView title = new TextView(this);
-        title.setText("الدردشة");
-        title.setTextColor(COLOR_TEXT_PRIMARY);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView backToRoomsBtn = new TextView(this);
+        backToRoomsBtn.setText("→ الغرف");
+        backToRoomsBtn.setTextColor(COLOR_ACCENT);
+        backToRoomsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        backToRoomsBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backToRoomsBtn.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
+        backToRoomsBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        backToRoomsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                activeGlobalRoomTag = null;
+                switchMainTab(TAB_CHATS);
+            }
+        });
 
-        TextView handlePill = new TextView(this);
-        handlePill.setText(handle);
-        handlePill.setTextColor(COLOR_ACCENT);
-        handlePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        handlePill.setTypeface(Typeface.DEFAULT_BOLD);
-        handlePill.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
-        handlePill.setPadding(dp(10), dp(5), dp(10), dp(5));
+        LinearLayout roomMeta = new LinearLayout(this);
+        roomMeta.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        metaParams.setMarginStart(dp(10));
+        metaParams.setMarginEnd(dp(8));
+        roomMeta.setLayoutParams(metaParams);
 
-        topBar.addView(title);
-        topBar.addView(handlePill);
+        TextView roomTitleView = new TextView(this);
+        roomTitleView.setText(roomTag);
+        roomTitleView.setTextColor(COLOR_TEXT_PRIMARY);
+        roomTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        roomTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        roomTitleView.setSingleLine(true);
+
+        TextView roomOnlineView = new TextView(this);
+        roomOnlineView.setText("● " + onlineCount + " متصل الآن في الدردشة العالمية");
+        roomOnlineView.setTextColor(COLOR_SUCCESS);
+        roomOnlineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        roomOnlineView.setSingleLine(true);
+
+        roomMeta.addView(roomTitleView);
+        roomMeta.addView(roomOnlineView);
+
+        topBar.addView(backToRoomsBtn);
+        topBar.addView(roomMeta);
         root.addView(topBar);
 
-        View divider = new View(this);
-        divider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
-        divider.setBackgroundColor(COLOR_BORDER);
-        root.addView(divider);
+        View headerDivider = new View(this);
+        headerDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        headerDivider.setBackgroundColor(COLOR_BORDER);
+        root.addView(headerDivider);
 
-        ScrollView messagesScroll = new ScrollView(this);
+        // منطقة الرسائل القابلة للتمرير
+        final ScrollView messagesScroll = new ScrollView(this);
         messagesScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
         ));
-        messagesScroll.setPadding(dp(14), dp(14), dp(14), dp(14));
+        messagesScroll.setPadding(dp(12), dp(12), dp(12), dp(12));
+        messagesScroll.setFillViewport(true);
 
         final LinearLayout messagesList = new LinearLayout(this);
         messagesList.setOrientation(LinearLayout.VERTICAL);
         messagesScroll.addView(messagesList);
 
-        messagesList.addView(createChatBubble(
-                "أهلاً بك في غرف محادثات Mada (" + handle + "). تم تفعيل حسابك بنجاح والواجهة جاهزة للتطوير.",
-                false
-        ));
+        // تحميل الرسائل السابقة للغرفة
+        StringBuilder stored = roomMessagesStore.get(roomTag);
+        if (stored != null && stored.length() > 0) {
+            String[] lines = stored.toString().split("\n");
+            for (String line : lines) {
+                String[] parts = line.split("\\|", 3);
+                if (parts.length == 3) {
+                    boolean isMine = parts[0].equals(currentSenderName);
+                    messagesList.addView(createTelegramStyleBubble(parts[0], parts[2], parts[1], isMine));
+                }
+            }
+        }
 
         root.addView(messagesScroll);
 
+        // شريط الكتابة السفلي بأسلوب التليجرام (مرئي وواضح عند فتح الكيبورد)
         LinearLayout composerBar = new LinearLayout(this);
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
-        composerBar.setGravity(Gravity.CENTER_VERTICAL);
+        composerBar.setGravity(Gravity.BOTTOM);
         composerBar.setBackgroundColor(COLOR_SURFACE);
-        composerBar.setPadding(dp(12), dp(8), dp(12), dp(10));
+        composerBar.setPadding(dp(10), dp(8), dp(10), dp(10));
 
         final EditText messageInput = new EditText(this);
-        LinearLayout.LayoutParams msgInputParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        msgInputParams.setMarginEnd(dp(8));
-        messageInput.setLayoutParams(msgInputParams);
-        messageInput.setHint("اكتب رسالة...");
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inputParams.setMarginEnd(dp(8));
+        messageInput.setLayoutParams(inputParams);
+        messageInput.setMinHeight(dp(44));
+        messageInput.setMaxLines(4);
+        messageInput.setHint("رسالة...");
         messageInput.setHintTextColor(COLOR_TEXT_SECONDARY);
         messageInput.setTextColor(COLOR_TEXT_PRIMARY);
-        messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        messageInput.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(14), 2));
-        messageInput.setPadding(dp(12), dp(8), dp(12), dp(8));
-        messageInput.setSingleLine(true);
+        messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        messageInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        messageInput.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(18), 2));
+        messageInput.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        // عند التركيز على حقل الكتابة، نمرر الرسائل للأسفل لكي يظهر ما تكتبه بوضوح مع الكيبورد
+        messageInput.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus) {
+                    messagesScroll.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            messagesScroll.fullScroll(View.FOCUS_DOWN);
+                        }
+                    }, 180);
+                }
+            }
+        });
 
         Button sendBtn = createActionButton("إرسال", true);
         sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -1497,8 +1803,25 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 String text = messageInput.getText().toString().trim();
                 if (text.isEmpty()) return;
-                messagesList.addView(createChatBubble(text, true));
+
+                String nowTime = new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date());
+                messagesList.addView(createTelegramStyleBubble(currentSenderName, text, nowTime, true));
                 messageInput.setText("");
+
+                StringBuilder sb = roomMessagesStore.get(roomTag);
+                if (sb == null) {
+                    sb = new StringBuilder();
+                    roomMessagesStore.put(roomTag, sb);
+                }
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(currentSenderName).append("|").append(nowTime).append("|").append(text.replace("\n", " "));
+
+                messagesScroll.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        messagesScroll.fullScroll(View.FOCUS_DOWN);
+                    }
+                });
             }
         });
 
@@ -1506,7 +1829,65 @@ public class MainActivity extends Activity {
         composerBar.addView(sendBtn);
         root.addView(composerBar);
 
+        messagesScroll.post(new Runnable() {
+            @Override
+            public void run() {
+                messagesScroll.fullScroll(View.FOCUS_DOWN);
+            }
+        });
+
         return root;
+    }
+
+    private LinearLayout createTelegramStyleBubble(String senderName, String messageText, String timeText, boolean isOutgoing) {
+        LinearLayout bubbleCard = new LinearLayout(this);
+        bubbleCard.setOrientation(LinearLayout.VERTICAL);
+        bubbleCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        params.setMargins(0, 0, 0, dp(8));
+
+        if (isOutgoing) {
+            params.gravity = Gravity.END;
+            bubbleCard.setBackground(createCardDrawable(Color.parseColor("#1D3B54"), COLOR_ACCENT, dp(16), 1));
+        } else {
+            params.gravity = Gravity.START;
+            bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_BORDER, dp(16), 1));
+        }
+        bubbleCard.setLayoutParams(params);
+
+        if (!isOutgoing) {
+            TextView senderView = new TextView(this);
+            senderView.setText(senderName);
+            senderView.setTextColor(COLOR_ACCENT);
+            senderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            senderView.setTypeface(Typeface.DEFAULT_BOLD);
+            bubbleCard.addView(senderView);
+        }
+
+        TextView msgView = new TextView(this);
+        msgView.setText(messageText);
+        msgView.setTextColor(COLOR_TEXT_PRIMARY);
+        msgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        LinearLayout.LayoutParams msgParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        msgParams.setMargins(0, isOutgoing ? 0 : dp(2), 0, dp(3));
+        msgView.setLayoutParams(msgParams);
+        bubbleCard.addView(msgView);
+
+        TextView metaView = new TextView(this);
+        metaView.setText(isOutgoing ? (timeText + " ✓✓") : timeText);
+        metaView.setTextColor(isOutgoing ? COLOR_ACCENT : COLOR_TEXT_SECONDARY);
+        metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        metaView.setGravity(Gravity.END);
+        bubbleCard.addView(metaView);
+
+        return bubbleCard;
     }
 
     // ==================== تبويب البروفايل (في المنتصف ومميز) ====================
@@ -1736,32 +2117,6 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    private TextView createChatBubble(String text, boolean isOutgoing) {
-        TextView bubble = new TextView(this);
-        bubble.setText(text);
-        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10));
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        params.setMargins(0, 0, 0, dp(10));
-
-        if (isOutgoing) {
-            params.gravity = Gravity.END;
-            bubble.setTextColor(COLOR_ON_ACCENT);
-            bubble.setBackground(createCardDrawable(COLOR_ACCENT, COLOR_ACCENT, dp(16), 0));
-        } else {
-            params.gravity = Gravity.START;
-            bubble.setTextColor(COLOR_TEXT_PRIMARY);
-            bubble.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_BORDER, dp(16), 1));
-        }
-
-        bubble.setLayoutParams(params);
-        return bubble;
-    }
-
     // ==================== اختيار الصورة الدائرية ====================
     private void openImagePicker() {
         Intent intent = new Intent(Intent.ACTION_PICK);
@@ -1972,13 +2327,4 @@ public class MainActivity extends Activity {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
                 value,
-                getResources().getDisplayMetrics()
-        ));
-    }
-
-    @Override
-    protected void onDestroy() {
-        stopResendTimer();
-        super.onDestroy();
-    }
-}
+         
