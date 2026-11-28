@@ -39,8 +39,10 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -273,7 +275,6 @@ public class MainActivity extends Activity {
         pageSubtitle.setLayoutParams(subTitleParams);
         content.addView(pageSubtitle);
 
-        // اختيار الصورة الدائرية في المنتصف بالأعلى
         FrameLayout avatarWrapper = new FrameLayout(this);
         LinearLayout.LayoutParams avatarWrapperParams = new LinearLayout.LayoutParams(
                 dp(118),
@@ -341,7 +342,6 @@ public class MainActivity extends Activity {
         formCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
         formCard.setPadding(dp(16), dp(18), dp(16), dp(18));
 
-        // الاسم الأول + الاسم الثاني
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setOrientation(LinearLayout.HORIZONTAL);
         nameRow.setLayoutParams(new LinearLayout.LayoutParams(
@@ -365,7 +365,6 @@ public class MainActivity extends Activity {
         nameRow.addView(lastNameBox);
         formCard.addView(nameRow);
 
-        // اسم المستخدم (المعرّف مثل تيليغرام)
         LinearLayout usernameBox = createLabeledInputBlock("اسم المستخدم (المعرّف)", "مثال: mada_user", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false);
         addTopMargin(usernameBox, 14);
         final EditText usernameInput = (EditText) usernameBox.getTag();
@@ -423,25 +422,21 @@ public class MainActivity extends Activity {
         formCard.addView(usernameBox);
         formCard.addView(usernamePreview);
 
-        // البريد الإلكتروني (Gmail)
         LinearLayout emailBox = createLabeledInputBlock("البريد الإلكتروني (Gmail)", "name@gmail.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false);
         addTopMargin(emailBox, 14);
         final EditText emailInput = (EditText) emailBox.getTag();
         formCard.addView(emailBox);
 
-        // كلمة المرور
         LinearLayout passwordBox = createLabeledInputBlock("كلمة المرور", "6 أحرف أو أكثر", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
         addTopMargin(passwordBox, 14);
         final EditText passwordInput = (EditText) passwordBox.getTag();
         formCard.addView(passwordBox);
 
-        // تأكيد كلمة المرور
         LinearLayout confirmPasswordBox = createLabeledInputBlock("تأكيد كلمة المرور", "أعد كتابة كلمة المرور", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
         addTopMargin(confirmPasswordBox, 14);
         final EditText confirmPasswordInput = (EditText) confirmPasswordBox.getTag();
         formCard.addView(confirmPasswordBox);
 
-        // تحديد الجنس
         TextView genderLabel = new TextView(this);
         genderLabel.setText("الجنس");
         genderLabel.setTextColor(COLOR_TEXT_PRIMARY);
@@ -494,7 +489,6 @@ public class MainActivity extends Activity {
         genderRow.addView(femaleOption);
         formCard.addView(genderRow);
 
-        // تحديد العمر
         LinearLayout ageBox = createLabeledInputBlock("العمر", "مثال: 21", InputType.TYPE_CLASS_NUMBER, false);
         addTopMargin(ageBox, 14);
         final EditText ageInput = (EditText) ageBox.getTag();
@@ -503,7 +497,6 @@ public class MainActivity extends Activity {
 
         content.addView(formCard);
 
-        // زر تأكيد في المنتصف أسفل الحقول (يرسل الرمز فعلياً إلى Gmail وينتقل للتحقق)
         Button confirmBtn = createActionButton("تأكيد وإرسال رمز التحقق", true);
         LinearLayout.LayoutParams confirmParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -515,7 +508,6 @@ public class MainActivity extends Activity {
 
         scrollView.addView(content);
 
-        // شريط سفلي ثابت يضم زر الرجوع في أسفل اليمين
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9001);
         bottomBar.setBackgroundColor(COLOR_BG);
@@ -675,7 +667,6 @@ public class MainActivity extends Activity {
         emailBadge.setLayoutParams(emailBadgeParams);
         content.addView(emailBadge);
 
-        // بطاقة توجيه المستخدم لقراءة الرمز من Gmail بدون إظهار الرمز على الشاشة
         LinearLayout inboxCard = new LinearLayout(this);
         inboxCard.setOrientation(LinearLayout.VERTICAL);
         inboxCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_ACCENT, dp(18), 2));
@@ -710,7 +701,6 @@ public class MainActivity extends Activity {
 
         content.addView(inboxCard);
 
-        // بطاقة إدخال الرمز وزر تحقق
         LinearLayout verifyCard = new LinearLayout(this);
         verifyCard.setOrientation(LinearLayout.VERTICAL);
         verifyCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
@@ -778,7 +768,6 @@ public class MainActivity extends Activity {
 
         scrollView.addView(content);
 
-        // شريط سفلي مع زر الرجوع إلى صفحة إنشاء الحساب
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9003);
         bottomBar.setBackgroundColor(COLOR_BG);
@@ -855,13 +844,14 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 int responseCode = -1;
-                String errorMessage = "";
+                String serverResponseText = "";
                 try {
                     URL url = new URL(EMAILJS_ENDPOINT);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("POST");
                     conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
                     conn.setRequestProperty("Accept", "application/json");
+                    conn.setRequestProperty("Origin", "https://dashboard.emailjs.com");
                     conn.setDoOutput(true);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(15000);
@@ -884,13 +874,27 @@ public class MainActivity extends Activity {
                     os.close();
 
                     responseCode = conn.getResponseCode();
+                    InputStream stream = (responseCode >= 200 && responseCode < 300)
+                            ? conn.getInputStream()
+                            : conn.getErrorStream();
+
+                    if (stream != null) {
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            sb.append(line);
+                        }
+                        reader.close();
+                        serverResponseText = sb.toString();
+                    }
                     conn.disconnect();
                 } catch (Exception e) {
-                    errorMessage = e.getMessage();
+                    serverResponseText = e.getMessage();
                 }
 
                 final int finalCode = responseCode;
-                final String finalErr = errorMessage;
+                final String finalResp = serverResponseText;
 
                 runOnUiThread(new Runnable() {
                     @Override
@@ -904,8 +908,9 @@ public class MainActivity extends Activity {
                         } else {
                             resendBtn.setEnabled(true);
                             resendBtn.setText("إعادة إرسال");
-                            statusView.setText("تعذر إرسال الرمز (" + finalCode + "). تحقق من الإنترنت أو إعدادات EmailJS.");
-                            Toast.makeText(MainActivity.this, "فشل الإرسال: " + (TextUtils.isEmpty(finalErr) ? String.valueOf(finalCode) : finalErr), Toast.LENGTH_LONG).show();
+                            String detail = TextUtils.isEmpty(finalResp) ? "" : (" - " + finalResp);
+                            statusView.setText("تعذر إرسال الرمز (" + finalCode + ")" + detail);
+                            Toast.makeText(MainActivity.this, "فشل الإرسال (" + finalCode + ")" + detail, Toast.LENGTH_LONG).show();
                         }
                     }
                 });
