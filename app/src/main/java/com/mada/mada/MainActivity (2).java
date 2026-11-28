@@ -24,6 +24,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
@@ -94,6 +95,7 @@ public class MainActivity extends Activity {
     public static final int COLOR_ERROR = Color.parseColor("#F87171");
     public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
     public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
+    public static final int COLOR_BUBBLE_OUT = Color.parseColor("#1D3B54");
 
     // ألوان مميزة لحقول الغرف المفتوحة
     private static final int COLOR_ROOM_LOCAL_BG = Color.parseColor("#132636");
@@ -110,12 +112,14 @@ public class MainActivity extends Activity {
     // رابط قاعدة البيانات السحابية المشتركة بين كل الأجهزة (Firebase Realtime Database)
     private static final String FIREBASE_DB_URL = "https://mada-317f4-default-rtdb.firebaseio.com";
 
-    // إعدادات الجلسة والأمان
+    // إعدادات الجلسة والأمان والوقت
     private static final long RESEND_COOLDOWN_MS = 60_000L;
     private static final long OTP_EXPIRY_MS = 10 * 60_000L;
     private static final long BACK_EXIT_WINDOW_MS = 2_000L;
     private static final long ONLINE_PRESENCE_TTL_MS = 35_000L;
+    private static final long SYNC_INTERVAL_MS = 3_500L;
 
+    // مفاتيح التخزين المحلي SharedPreferences
     private static final String PREFS_NAME = "mada_account_prefs";
     private static final String KEY_HAS_ACCOUNT = "has_account";
     private static final String KEY_IS_LOGGED_IN = "is_logged_in";
@@ -138,6 +142,11 @@ public class MainActivity extends Activity {
     private static final int TAB_CHATS = 4;
 
     private static final int PICK_IMAGE_REQUEST = 1001;
+
+    // معرفات داخلية للعناصر
+    private static final int ID_BOTTOM_BAR_SIGNUP = 9001;
+    private static final int ID_BOTTOM_BAR_LOGIN = 9002;
+    private static final int ID_BOTTOM_BAR_VERIFY = 9003;
 
     private SharedPreferences prefs;
     private FrameLayout screenContainer;
@@ -182,7 +191,7 @@ public class MainActivity extends Activity {
             if (isLoggedInNow()) {
                 pingPresenceAndFetchCloudData();
             }
-            syncHandler.postDelayed(this, 3500L);
+            syncHandler.postDelayed(this, SYNC_INTERVAL_MS);
         }
     };
 
@@ -204,6 +213,7 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==================== دورة حياة النشاط ونظام الرجوع بأسلوب تليجرام ====================
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -259,9 +269,22 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        stopResendTimer();
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
         syncHandler.removeCallbacks(syncRunnable);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopResendTimer();
+        syncHandler.removeCallbacksAndMessages(null);
     }
 
     @Override
@@ -316,7 +339,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isLoggedInNow() {
-        return prefs.getBoolean(KEY_HAS_ACCOUNT, false) && prefs.getBoolean(KEY_IS_LOGGED_IN, false);
+        return prefs != null && prefs.getBoolean(KEY_HAS_ACCOUNT, false) && prefs.getBoolean(KEY_IS_LOGGED_IN, false);
     }
 
     private void ensureDeviceUid() {
@@ -339,6 +362,7 @@ public class MainActivity extends Activity {
         if ("#دردشه محليه".equals(roomTag)) return "local_chat";
         if ("#العراق".equals(roomTag)) return "iraq";
         if ("#بغداد".equals(roomTag)) return "baghdad";
+        if (TextUtils.isEmpty(roomTag)) return "general_room";
         return roomTag.replaceAll("[^a-zA-Z0-9_]", "_");
     }
 
@@ -459,7 +483,7 @@ public class MainActivity extends Activity {
                 RelativeLayout.LayoutParams.MATCH_PARENT,
                 RelativeLayout.LayoutParams.MATCH_PARENT
         );
-        scrollParams.addRule(RelativeLayout.ABOVE, 9001);
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_SIGNUP);
         scrollView.setLayoutParams(scrollParams);
 
         LinearLayout content = new LinearLayout(this);
@@ -582,7 +606,7 @@ public class MainActivity extends Activity {
                 new InputFilter.LengthFilter(25),
                 new InputFilter() {
                     @Override
-                    public CharSequence filter(CharSequence source, int start, int end, android.text.Spanned dest, int dstart, int dend) {
+                    public CharSequence filter(CharSequence source, int start, int end, Spanned dest, int dstart, int dend) {
                         StringBuilder filtered = new StringBuilder();
                         for (int i = start; i < end; i++) {
                             char c = source.charAt(i);
@@ -719,7 +743,7 @@ public class MainActivity extends Activity {
         scrollView.addView(content);
 
         RelativeLayout bottomBar = new RelativeLayout(this);
-        bottomBar.setId(9001);
+        bottomBar.setId(ID_BOTTOM_BAR_SIGNUP);
         bottomBar.setBackgroundColor(COLOR_BG);
         bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
@@ -844,7 +868,7 @@ public class MainActivity extends Activity {
                 RelativeLayout.LayoutParams.MATCH_PARENT,
                 RelativeLayout.LayoutParams.MATCH_PARENT
         );
-        scrollParams.addRule(RelativeLayout.ABOVE, 9003);
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_VERIFY);
         scrollView.setLayoutParams(scrollParams);
 
         LinearLayout content = new LinearLayout(this);
@@ -976,7 +1000,7 @@ public class MainActivity extends Activity {
         scrollView.addView(content);
 
         RelativeLayout bottomBar = new RelativeLayout(this);
-        bottomBar.setId(9003);
+        bottomBar.setId(ID_BOTTOM_BAR_VERIFY);
         bottomBar.setBackgroundColor(COLOR_BG);
         bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
@@ -1216,7 +1240,7 @@ public class MainActivity extends Activity {
                 RelativeLayout.LayoutParams.MATCH_PARENT,
                 RelativeLayout.LayoutParams.MATCH_PARENT
         );
-        scrollParams.addRule(RelativeLayout.ABOVE, 9002);
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_LOGIN);
         scrollView.setLayoutParams(scrollParams);
 
         LinearLayout content = new LinearLayout(this);
@@ -1332,7 +1356,6 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                // 1) التحقق محلياً إن وجد الحساب على الجهاز
                 boolean hasLocalAccount = prefs.getBoolean(KEY_HAS_ACCOUNT, false);
                 String savedEmail = prefs.getString(KEY_EMAIL, "").toLowerCase(Locale.ROOT);
                 String savedPassword = prefs.getString(KEY_PASSWORD, "");
@@ -1344,7 +1367,6 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                // 2) البحث في السحابة (لاسترجاع الحساب حتى بعد حذف التطبيق وإعادة تثبيته)
                 if (isCloudConfigured()) {
                     submitLoginBtn.setEnabled(false);
                     submitLoginBtn.setText("جاري التحقق من الحساب...");
@@ -1416,7 +1438,7 @@ public class MainActivity extends Activity {
         scrollView.addView(content);
 
         RelativeLayout bottomBar = new RelativeLayout(this);
-        bottomBar.setId(9002);
+        bottomBar.setId(ID_BOTTOM_BAR_LOGIN);
         bottomBar.setBackgroundColor(COLOR_BG);
         bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
@@ -1953,6 +1975,7 @@ public class MainActivity extends Activity {
 
         // شريط الكتابة السفلي: يبقى مرئياً فوق الكيبورد دائماً بأسلوب تليجرام
         LinearLayout composerBar = new LinearLayout(this);
+        composerBar.setTag("MADA_COMPOSER_BAR");
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
         composerBar.setGravity(Gravity.BOTTOM);
         composerBar.setBackgroundColor(COLOR_SURFACE);
@@ -2077,7 +2100,7 @@ public class MainActivity extends Activity {
 
         if (isOutgoing) {
             params.gravity = Gravity.END;
-            bubbleCard.setBackground(createCardDrawable(Color.parseColor("#1D3B54"), COLOR_ACCENT, dp(16), 1));
+            bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_OUT, COLOR_ACCENT, dp(16), 1));
         } else {
             params.gravity = Gravity.START;
             bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_BORDER, dp(16), 1));
@@ -2811,7 +2834,7 @@ public class MainActivity extends Activity {
         );
     }
 
-    // ==================== نظام الرجوع والإيماءات + شريط الرسائل بأسلوب تليجرام ====================
+    // ==================== ربط شريط الرسائل مع الكيبورد بأسلوب تليجرام ====================
     private void bindTelegramKeyboardComposer(final View rootView, final View composerView, final ScrollView messagesScroll) {
         if (rootView == null || composerView == null) return;
 
@@ -2862,6 +2885,9 @@ public class MainActivity extends Activity {
 
     private View madaLocateComposerBar(View view) {
         if (view == null) return null;
+        if ("MADA_COMPOSER_BAR".equals(view.getTag())) {
+            return view;
+        }
         if (view instanceof LinearLayout) {
             LinearLayout row = (LinearLayout) view;
             if (row.getOrientation() == LinearLayout.HORIZONTAL && row.getChildCount() >= 2) {
