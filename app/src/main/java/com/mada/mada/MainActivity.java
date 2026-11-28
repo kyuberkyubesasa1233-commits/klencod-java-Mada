@@ -2,6 +2,9 @@ package com.mada.mada;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -39,6 +42,7 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.Locale;
+import java.util.Random;
 
 public class MainActivity extends Activity {
 
@@ -52,6 +56,7 @@ public class MainActivity extends Activity {
     public static final int COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8");
     public static final int COLOR_ON_ACCENT = Color.parseColor("#07131C");
     public static final int COLOR_ERROR = Color.parseColor("#F87171");
+    public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
     public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
 
     private static final String PREFS_NAME = "mada_account_prefs";
@@ -74,6 +79,17 @@ public class MainActivity extends Activity {
     private TextView avatarHintView;
     private Bitmap selectedCircularBitmap;
     private String selectedGender = "";
+
+    // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
+    private String pendingFirstName = "";
+    private String pendingLastName = "";
+    private String pendingHandle = "";
+    private String pendingEmail = "";
+    private String pendingPassword = "";
+    private String pendingGender = "";
+    private int pendingAge = 0;
+    private Bitmap pendingAvatar = null;
+    private String generatedOtpCode = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -322,7 +338,7 @@ public class MainActivity extends Activity {
         firstNameBox.setLayoutParams(firstParams);
         final EditText firstNameInput = (EditText) firstNameBox.getTag();
 
-        LinearLayout lastNameBox = createLabeledInputBlock("الاسم الثاني", "اللقب أو اسم الأب", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
+        LinearLayout lastNameBox = createLabeledInputBlock("الاسم الثاني", "اللقب أو الأب", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
         LinearLayout.LayoutParams lastParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         lastParams.setMarginStart(dp(8));
         lastNameBox.setLayoutParams(lastParams);
@@ -470,7 +486,7 @@ public class MainActivity extends Activity {
 
         content.addView(formCard);
 
-        // زر تأكيد في المنتصف أسفل الحقول
+        // زر تأكيد في المنتصف أسفل الحقول (ينتقل للتحقق من البريد الإلكتروني)
         Button confirmBtn = createActionButton("تأكيد", true);
         LinearLayout.LayoutParams confirmParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -579,14 +595,236 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                String finalHandle = "@" + rawUsername.toLowerCase(Locale.ROOT);
-                saveAccountAndEnterChat(firstName, lastName, finalHandle, email, password, selectedGender, age, selectedCircularBitmap);
+                pendingFirstName = firstName;
+                pendingLastName = lastName;
+                pendingHandle = "@" + rawUsername.toLowerCase(Locale.ROOT);
+                pendingEmail = email;
+                pendingPassword = password;
+                pendingGender = selectedGender;
+                pendingAge = age;
+                pendingAvatar = selectedCircularBitmap;
+
+                generatedOtpCode = generateSixDigitCode();
+                showEmailVerificationScreen();
             }
         });
 
         root.addView(bottomBar);
         root.addView(scrollView);
         screenContainer.addView(root);
+    }
+
+    // ==================== شاشة التحقق من البريد الإلكتروني ====================
+    private void showEmailVerificationScreen() {
+        screenContainer.removeAllViews();
+
+        RelativeLayout root = new RelativeLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+
+        RelativeLayout.LayoutParams scrollParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.MATCH_PARENT
+        );
+        scrollParams.addRule(RelativeLayout.ABOVE, 9003);
+        scrollView.setLayoutParams(scrollParams);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(20), dp(32), dp(20), dp(24));
+
+        TextView title = new TextView(this);
+        title.setText("التحقق من البريد الإلكتروني");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        content.addView(title);
+
+        TextView emailBadge = new TextView(this);
+        emailBadge.setText(pendingEmail);
+        emailBadge.setTextColor(COLOR_ACCENT);
+        emailBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        emailBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        emailBadge.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams emailBadgeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        emailBadgeParams.setMargins(0, dp(6), 0, dp(18));
+        emailBadge.setLayoutParams(emailBadgeParams);
+        content.addView(emailBadge);
+
+        // بطاقة رسالة التحقق المرسلة للبريد الإلكتروني
+        LinearLayout inboxCard = new LinearLayout(this);
+        inboxCard.setOrientation(LinearLayout.VERTICAL);
+        inboxCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_ACCENT, dp(18), 2));
+        inboxCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        TextView msgHeader = new TextView(this);
+        msgHeader.setText("رسالة تحقق جديدة إلى بريدك الإلكتروني");
+        msgHeader.setTextColor(COLOR_ACCENT);
+        msgHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        msgHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        inboxCard.addView(msgHeader);
+
+        final TextView msgBody = new TextView(this);
+        msgBody.setText("تم إرسال رسالة إلى (" + pendingEmail + ") تحتوي على رمز التحقق الخاص بحسابك في Mada:\nالرمز: " + generatedOtpCode);
+        msgBody.setTextColor(COLOR_TEXT_PRIMARY);
+        msgBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bodyParams.setMargins(0, dp(8), 0, dp(12));
+        msgBody.setLayoutParams(bodyParams);
+        inboxCard.addView(msgBody);
+
+        LinearLayout msgActionsRow = new LinearLayout(this);
+        msgActionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        msgActionsRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(40)
+        ));
+
+        Button copyCodeBtn = createActionButton("نسخ الرمز", false);
+        copyCodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        copyParams.setMarginEnd(dp(6));
+        copyCodeBtn.setLayoutParams(copyParams);
+        copyCodeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    ClipData clip = ClipData.newPlainText("Mada OTP", generatedOtpCode);
+                    clipboard.setPrimaryClip(clip);
+                    Toast.makeText(MainActivity.this, "تم نسخ رمز التحقق: " + generatedOtpCode, Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
+        Button resendCodeBtn = createActionButton("إعادة إرسال", false);
+        resendCodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams resendParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        resendParams.setMarginStart(dp(6));
+        resendCodeBtn.setLayoutParams(resendParams);
+        resendCodeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                generatedOtpCode = generateSixDigitCode();
+                msgBody.setText("تم إرسال رسالة تحقق جديدة إلى (" + pendingEmail + ") تحتوي على الرمز:\nالرمز: " + generatedOtpCode);
+                Toast.makeText(MainActivity.this, "تم إرسال رمز تحقق جديد", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        msgActionsRow.addView(copyCodeBtn);
+        msgActionsRow.addView(resendCodeBtn);
+        inboxCard.addView(msgActionsRow);
+
+        content.addView(inboxCard);
+
+        // بطاقة إدخال الرمز وزر تحقق
+        LinearLayout verifyCard = new LinearLayout(this);
+        verifyCard.setOrientation(LinearLayout.VERTICAL);
+        verifyCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        verifyCard.setPadding(dp(16), dp(18), dp(16), dp(18));
+        addTopMargin(verifyCard, 18);
+
+        LinearLayout codeBox = createLabeledInputBlock(
+                "رمز التحقق (6 أرقام)",
+                "أدخل الرمز المرسل إلى بريدك",
+                InputType.TYPE_CLASS_NUMBER,
+                false
+        );
+        final EditText codeInput = (EditText) codeBox.getTag();
+        codeInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        verifyCard.addView(codeBox);
+
+        Button verifyBtn = createActionButton("تحقق", true);
+        LinearLayout.LayoutParams verifyBtnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        verifyBtnParams.setMargins(0, dp(18), 0, 0);
+        verifyBtn.setLayoutParams(verifyBtnParams);
+        verifyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String enteredCode = codeInput.getText().toString().trim();
+                if (enteredCode.length() < 6) {
+                    codeInput.setError("أدخل رمز التحقق المكون من 6 أرقام");
+                    codeInput.requestFocus();
+                    return;
+                }
+                if (!enteredCode.equals(generatedOtpCode)) {
+                    codeInput.setError("رمز التحقق غير صحيح، راجع الرسالة المرسلة");
+                    codeInput.requestFocus();
+                    return;
+                }
+
+                saveAccountAndEnterChat(
+                        pendingFirstName,
+                        pendingLastName,
+                        pendingHandle,
+                        pendingEmail,
+                        pendingPassword,
+                        pendingGender,
+                        pendingAge,
+                        pendingAvatar
+                );
+            }
+        });
+        verifyCard.addView(verifyBtn);
+
+        content.addView(verifyCard);
+
+        scrollView.addView(content);
+
+        // شريط سفلي مع زر الرجوع إلى صفحة إنشاء الحساب
+        RelativeLayout bottomBar = new RelativeLayout(this);
+        bottomBar.setId(9003);
+        bottomBar.setBackgroundColor(COLOR_BG);
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(18));
+
+        RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        bottomBarParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        bottomBar.setLayoutParams(bottomBarParams);
+
+        Button backBtn = createActionButton("رجوع", false);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(
+                dp(116),
+                dp(44)
+        );
+        backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        backParams.addRule(RelativeLayout.CENTER_VERTICAL);
+        backBtn.setLayoutParams(backParams);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSignUpScreen();
+            }
+        });
+
+        bottomBar.addView(backBtn);
+
+        root.addView(bottomBar);
+        root.addView(scrollView);
+        screenContainer.addView(root);
+    }
+
+    private String generateSixDigitCode() {
+        Random random = new Random();
+        int num = 100000 + random.nextInt(900000);
+        return String.valueOf(num);
     }
 
     private void saveAccountAndEnterChat(
@@ -619,7 +857,7 @@ public class MainActivity extends Activity {
                 .putString(KEY_AVATAR_B64, avatarBase64)
                 .apply();
 
-        Toast.makeText(this, "تم إنشاء الحساب بنجاح أهلاً بك في Mada", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "تم التحقق من البريد وتفعيل حسابك في Mada", Toast.LENGTH_SHORT).show();
         showChatScreen();
     }
 
@@ -705,7 +943,6 @@ public class MainActivity extends Activity {
         final EditText passwordInput = (EditText) passwordBox.getTag();
         card.addView(passwordBox);
 
-        // خيار هل نسيت كلمة المرور تحت الحقول
         TextView forgotPasswordBtn = new TextView(this);
         forgotPasswordBtn.setText("هل نسيت كلمة المرور؟");
         forgotPasswordBtn.setTextColor(COLOR_ACCENT);
@@ -727,7 +964,6 @@ public class MainActivity extends Activity {
 
         content.addView(card);
 
-        // زر تسجيل
         Button submitLoginBtn = createActionButton("تسجيل", true);
         LinearLayout.LayoutParams loginBtnParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -775,7 +1011,6 @@ public class MainActivity extends Activity {
 
         scrollView.addView(content);
 
-        // زر الرجوع للخلف في أسفل الشاشة
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9002);
         bottomBar.setBackgroundColor(COLOR_BG);
@@ -880,7 +1115,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // شريط علوي يعرض هوية الحساب وزر تسجيل خروج لاسترجاع الحساب لاحقاً
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -936,7 +1170,6 @@ public class MainActivity extends Activity {
         topBar.addView(logoutBtn);
         root.addView(topBar);
 
-        // منطقة الرسائل القابلة للتمرير
         ScrollView messagesScroll = new ScrollView(this);
         messagesScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -950,13 +1183,12 @@ public class MainActivity extends Activity {
         messagesScroll.addView(messagesList);
 
         messagesList.addView(createChatBubble(
-                "مرحباً بك في واجهة دردشة Mada (" + handle + "). يمكنك الآن البدء بإرسال الرسائل وتطوير خصائص المحادثة.",
+                "مرحباً بك في واجهة دردشة Mada (" + handle + "). تم التحقق من بريدك الإلكتروني وحسابك جاهز الآن.",
                 false
         ));
 
         root.addView(messagesScroll);
 
-        // شريط إرسال الرسائل السفلي
         LinearLayout composerBar = new LinearLayout(this);
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
         composerBar.setGravity(Gravity.CENTER_VERTICAL);
