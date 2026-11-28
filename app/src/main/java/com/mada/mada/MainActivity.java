@@ -13,12 +13,18 @@ import android.graphics.BitmapFactory;
 import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.CountDownTimer;
 import android.os.Handler;
@@ -40,6 +46,7 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -94,6 +101,7 @@ public class MainActivity extends Activity {
     public static final int COLOR_INPUT_BG = Color.parseColor("#131B23");
     public static final int COLOR_BORDER = Color.parseColor("#2B3A4A");
     public static final int COLOR_ACCENT = Color.parseColor("#38BDF8");
+    public static final int COLOR_GLOW = Color.parseColor("#7DD3FC");
     public static final int COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9");
     public static final int COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8");
     public static final int COLOR_ON_ACCENT = Color.parseColor("#07131C");
@@ -131,14 +139,16 @@ public class MainActivity extends Activity {
     private static final String KEY_FIRST_NAME = "first_name";
     private static final String KEY_LAST_NAME = "last_name";
     private static final String KEY_USERNAME = "username";
+    private static final String KEY_BIO = "bio";
     private static final String KEY_EMAIL = "email";
     private static final String KEY_PASSWORD = "password";
     private static final String KEY_GENDER = "gender";
     private static final String KEY_AGE = "age";
     private static final String KEY_AVATAR_B64 = "avatar_b64";
     private static final String KEY_DEVICE_UID = "device_uid";
-    private static final String KEY_LOCAL_MESSAGES_PREFIX = "room_msgs_v2_";
+    private static final String KEY_LOCAL_MESSAGES_PREFIX = "room_msgs_v3_";
     private static final String KEY_DELETED_IDS_PREFIX = "room_deleted_ids_v1_";
+    private static final String KEY_PINNED_MSG_PREFIX = "room_pinned_msg_v1_";
 
     // تبويبات الشريط السفلي
     private static final int TAB_REELS = 0;
@@ -170,6 +180,7 @@ public class MainActivity extends Activity {
     private ImageView editProfileAvatarView;
     private TextView editProfileAvatarFallback;
     private Bitmap pendingEditCircularBitmap;
+    private boolean isEditingProfileScreen = false;
 
     private int activeMainTab = TAB_CHATS;
     private FrameLayout mainTabContentContainer;
@@ -180,7 +191,15 @@ public class MainActivity extends Activity {
     private LinearLayout activeMessagesListView;
     private ScrollView activeMessagesScrollView;
     private TextView activeRoomOnlineCounterView;
+    private LinearLayout activeReplyPreviewBar;
+    private TextView activeReplyPreviewText;
+    private ChatMessageItem replyingToMessage = null;
+    private TextView activePinnedBannerView;
     private final Map<String, TextView> hubRoomCounterViews = new HashMap<String, TextView>();
+
+    // هوامش أمان النظام الفعلية
+    private int systemTopInsetPx = -1;
+    private int systemBottomInsetPx = -1;
 
     // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
     private String pendingFirstName = "";
@@ -203,7 +222,7 @@ public class MainActivity extends Activity {
     private final Runnable syncRunnable = new Runnable() {
         @Override
         public void run() {
-            if (isLoggedInNow()) {
+            if (!isFinishing() && !isDestroyed() && isLoggedInNow()) {
                 pingPresenceAndFetchCloudData();
             }
             syncHandler.postDelayed(this, SYNC_INTERVAL_MS);
@@ -219,6 +238,8 @@ public class MainActivity extends Activity {
         final String timeText;
         final long timestamp;
         final Map<String, Integer> reactions;
+        final String replyToSender;
+        final String replyToText;
 
         ChatMessageItem(
                 String id,
@@ -228,7 +249,9 @@ public class MainActivity extends Activity {
                 String text,
                 String timeText,
                 long timestamp,
-                Map<String, Integer> reactions
+                Map<String, Integer> reactions,
+                String replyToSender,
+                String replyToText
         ) {
             this.id = id;
             this.senderName = senderName;
@@ -238,6 +261,8 @@ public class MainActivity extends Activity {
             this.timeText = timeText;
             this.timestamp = timestamp;
             this.reactions = reactions != null ? reactions : new HashMap<String, Integer>();
+            this.replyToSender = replyToSender != null ? replyToSender : "";
+            this.replyToText = replyToText != null ? replyToText : "";
         }
     }
 
@@ -261,12 +286,34 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
+        installSystemInsetsListener();
         setContentView(screenContainer);
 
         if (isLoggedInNow()) {
             showMainAppShell(TAB_CHATS);
         } else {
             showWelcomeScreen();
+        }
+    }
+
+    private void installSystemInsetsListener() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITLP_WATCH || Build.VERSION.SDK_INT >= 20) {
+            screenContainer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+                @Override
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        android.graphics.Insets sysBars = insets.getInsets(
+                                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                        );
+                        systemTopInsetPx = sysBars.top;
+                        systemBottomInsetPx = sysBars.bottom;
+                    } else {
+                        systemTopInsetPx = insets.getSystemWindowInsetTop();
+                        systemBottomInsetPx = insets.getSystemWindowInsetBottom();
+                    }
+                    return insets;
+                }
+            });
         }
     }
 
@@ -290,7 +337,9 @@ public class MainActivity extends Activity {
             mainTabContentContainer.post(new Runnable() {
                 @Override
                 public void run() {
-                    attachTelegramComposerToActiveRoom();
+                    if (!isFinishing() && !isDestroyed()) {
+                        attachTelegramComposerToActiveRoom();
+                    }
                 }
             });
         }
@@ -333,8 +382,14 @@ public class MainActivity extends Activity {
 
     private void handleTelegramBackNavigation() {
         if (isLoggedInNow()) {
+            if (activeMainTab == TAB_PROFILE && isEditingProfileScreen) {
+                isEditingProfileScreen = false;
+                switchMainTab(TAB_PROFILE);
+                return;
+            }
             if (activeMainTab == TAB_CHATS && activeGlobalRoomTag != null) {
                 activeGlobalRoomTag = null;
+                replyingToMessage = null;
                 switchMainTab(TAB_CHATS);
                 return;
             }
@@ -425,57 +480,65 @@ public class MainActivity extends Activity {
         return Math.max(minW, Math.min(maxW, calculated));
     }
 
-    private int getTopSafePaddingDp() {
+    private int getTopSafePaddingPx() {
+        if (systemTopInsetPx >= 0) {
+            return Math.max(dp(18), systemTopInsetPx + dp(8));
+        }
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float heightDp = dm.heightPixels / Math.max(dm.density, 0.5f);
-        return heightDp >= 780f ? 38 : 26;
+        return dp(heightDp >= 780f ? 38 : 26);
     }
 
-    private int getBottomSafePaddingDp() {
+    private int getBottomSafePaddingPx() {
+        if (systemBottomInsetPx >= 0) {
+            return Math.max(dp(16), systemBottomInsetPx + dp(8));
+        }
         DisplayMetrics dm = getResources().getDisplayMetrics();
         float heightDp = dm.heightPixels / Math.max(dm.density, 0.5f);
-        return heightDp >= 780f ? 48 : 34;
+        return dp(heightDp >= 780f ? 36 : 24);
     }
 
-    // ==================== الصفحة الأولى (تنسيق كلمة Mada بسطر واحد واضح بدون تقطع) ====================
+    // ==================== الصفحة الأولى (شعار Mada بارز ومتوهج بأسلوب أنيق) ====================
     private void showWelcomeScreen() {
         stopResendTimer();
+        isEditingProfileScreen = false;
         screenContainer.removeAllViews();
 
         RelativeLayout root = new RelativeLayout(this);
         root.setBackgroundColor(COLOR_BG);
-        root.setPadding(rdp(20), dp(getTopSafePaddingDp()), rdp(20), dp(getBottomSafePaddingDp()));
+        root.setPadding(rdp(20), getTopSafePaddingPx(), rdp(20), getBottomSafePaddingPx());
 
         LinearLayout headerBox = new LinearLayout(this);
         headerBox.setOrientation(LinearLayout.VERTICAL);
         headerBox.setGravity(Gravity.CENTER);
-        headerBox.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, rdp(24), 2));
-        headerBox.setPadding(rdp(34), rdp(20), rdp(34), rdp(20));
+        headerBox.setBackground(createGlowCardDrawable(COLOR_SURFACE, COLOR_ACCENT, rdp(28), 2));
+        headerBox.setPadding(rdp(40), rdp(26), rdp(40), rdp(26));
 
         RelativeLayout.LayoutParams headerParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.WRAP_CONTENT,
                 RelativeLayout.LayoutParams.WRAP_CONTENT
         );
-        headerParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        headerParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        headerParams.setMargins(0, rdp(56), 0, 0);
+        headerParams.addRule(RelativeLayout.CENTER_IN_PARENT);
+        headerParams.setMargins(0, 0, 0, rdp(48));
         headerBox.setLayoutParams(headerParams);
 
         TextView appTitle = new TextView(this);
         appTitle.setText("Mada");
-        appTitle.setTextColor(COLOR_ACCENT);
-        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(36f));
+        appTitle.setTextColor(COLOR_GLOW);
+        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(42f));
         appTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
-        appTitle.setLetterSpacing(0.05f);
+        appTitle.setLetterSpacing(0.06f);
         appTitle.setSingleLine(true);
         appTitle.setMaxLines(1);
         appTitle.setEllipsize(TextUtils.TruncateAt.END);
         appTitle.setGravity(Gravity.CENTER);
+        appTitle.setShadowLayer(22f, 0f, 0f, COLOR_ACCENT);
 
         TextView subTitle = new TextView(this);
         subTitle.setText("منصة مدى");
-        subTitle.setTextColor(COLOR_TEXT_SECONDARY);
-        subTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
+        subTitle.setTextColor(COLOR_TEXT_PRIMARY);
+        subTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(15f));
+        subTitle.setTypeface(Typeface.DEFAULT_BOLD);
         subTitle.setSingleLine(true);
         subTitle.setGravity(Gravity.CENTER);
 
@@ -483,7 +546,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        subParams.setMargins(0, rdp(4), 0, 0);
+        subParams.setMargins(0, rdp(6), 0, 0);
         subTitle.setLayoutParams(subParams);
 
         headerBox.addView(appTitle);
@@ -499,7 +562,7 @@ public class MainActivity extends Activity {
         );
         bottomParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
         bottomParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        bottomParams.setMargins(0, 0, 0, rdp(8));
+        bottomParams.setMargins(0, 0, 0, rdp(6));
         bottomButtonsBox.setLayoutParams(bottomParams);
 
         Button createAccountBtn = createActionButton("انشاء حساب جديد", true);
@@ -560,7 +623,7 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(rdp(20), dp(getTopSafePaddingDp() + 8), rdp(20), rdp(20));
+        content.setPadding(rdp(20), getTopSafePaddingPx() + rdp(6), rdp(20), rdp(20));
 
         TextView pageTitle = new TextView(this);
         pageTitle.setText("انشاء حساب جديد");
@@ -816,7 +879,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(ID_BOTTOM_BAR_SIGNUP);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(rdp(20), rdp(8), rdp(20), dp(getBottomSafeSafePadding(getBottomSafePaddingDp())));
+        bottomBar.setPadding(rdp(20), rdp(10), rdp(20), getBottomSafePaddingPx());
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -827,7 +890,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(116), rdp(44));
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(120), rdp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -924,10 +987,6 @@ public class MainActivity extends Activity {
         screenContainer.addView(root);
     }
 
-    private int getBottomSafeSafePadding(int v) {
-        return v;
-    }
-
     // ==================== شاشة التحقق من البريد الإلكتروني عبر Gmail SMTP ====================
     private void showEmailVerificationScreen(boolean sendImmediately) {
         screenContainer.removeAllViews();
@@ -949,7 +1008,7 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(rdp(20), dp(getTopSafePaddingDp() + 12), rdp(20), rdp(20));
+        content.setPadding(rdp(20), getTopSafePaddingPx() + rdp(10), rdp(20), rdp(20));
 
         TextView title = new TextView(this);
         title.setText("التحقق من البريد الإلكتروني");
@@ -1077,7 +1136,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(ID_BOTTOM_BAR_VERIFY);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(rdp(20), rdp(8), rdp(20), dp(getBottomSafePaddingDp()));
+        bottomBar.setPadding(rdp(20), rdp(10), rdp(20), getBottomSafePaddingPx());
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -1088,7 +1147,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(116), rdp(44));
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(120), rdp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -1184,6 +1243,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (isFinishing() || isDestroyed()) return;
                         verifyBtn.setEnabled(true);
 
                         if (finalError == null) {
@@ -1287,6 +1347,7 @@ public class MainActivity extends Activity {
                     obj.put("firstName", firstName);
                     obj.put("lastName", lastName);
                     obj.put("username", handle);
+                    obj.put("bio", prefs.getString(KEY_BIO, ""));
                     obj.put("email", email);
                     obj.put("password", password);
                     obj.put("gender", gender);
@@ -1299,7 +1360,7 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    // ==================== صفحة تسجيل الدخول (يدعم استرجاع الحساب حتى بعد إعادة التثبيت) ====================
+    // ==================== صفحة تسجيل الدخول ====================
     private void showLoginScreen() {
         stopResendTimer();
         screenContainer.removeAllViews();
@@ -1321,15 +1382,16 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(rdp(20), dp(getTopSafePaddingDp() + 18), rdp(20), rdp(20));
+        content.setPadding(rdp(20), getTopSafePaddingPx() + rdp(14), rdp(20), rdp(20));
 
         TextView brandBadge = new TextView(this);
         brandBadge.setText("Mada");
-        brandBadge.setTextColor(COLOR_ACCENT);
-        brandBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(32f));
+        brandBadge.setTextColor(COLOR_GLOW);
+        brandBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(34f));
         brandBadge.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         brandBadge.setSingleLine(true);
         brandBadge.setGravity(Gravity.CENTER);
+        brandBadge.setShadowLayer(16f, 0f, 0f, COLOR_ACCENT);
         content.addView(brandBadge);
 
         TextView title = new TextView(this);
@@ -1459,6 +1521,7 @@ public class MainActivity extends Activity {
                                         final String fName = userObj.optString("firstName", "");
                                         final String lName = userObj.optString("lastName", "");
                                         final String handle = userObj.optString("username", "@mada_user");
+                                        final String bio = userObj.optString("bio", "");
                                         final String gender = userObj.optString("gender", "");
                                         final int age = userObj.optInt("age", 0);
                                         final String avatarB64 = userObj.optString("avatarB64", "");
@@ -1466,6 +1529,7 @@ public class MainActivity extends Activity {
                                         runOnUiThread(new Runnable() {
                                             @Override
                                             public void run() {
+                                                if (isFinishing() || isDestroyed()) return;
                                                 submitLoginBtn.setEnabled(true);
                                                 submitLoginBtn.setText("تسجيل");
                                                 Bitmap rawAv = decodeBase64Bitmap(avatarB64);
@@ -1476,6 +1540,7 @@ public class MainActivity extends Activity {
                                                         .putString(KEY_FIRST_NAME, fName)
                                                         .putString(KEY_LAST_NAME, lName)
                                                         .putString(KEY_USERNAME, handle)
+                                                        .putString(KEY_BIO, bio)
                                                         .putString(KEY_EMAIL, enteredEmail)
                                                         .putString(KEY_PASSWORD, enteredPassword)
                                                         .putString(KEY_GENDER, gender)
@@ -1495,6 +1560,7 @@ public class MainActivity extends Activity {
                             runOnUiThread(new Runnable() {
                                 @Override
                                 public void run() {
+                                    if (isFinishing() || isDestroyed()) return;
                                     submitLoginBtn.setEnabled(true);
                                     submitLoginBtn.setText("تسجيل");
                                     passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
@@ -1516,7 +1582,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(ID_BOTTOM_BAR_LOGIN);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(rdp(20), rdp(8), rdp(20), dp(getBottomSafePaddingDp()));
+        bottomBar.setPadding(rdp(20), rdp(10), rdp(20), getBottomSafePaddingPx());
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -1527,7 +1593,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(116), rdp(44));
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(rdp(120), rdp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -1613,6 +1679,7 @@ public class MainActivity extends Activity {
     // ==================== الهيكل الرئيسي للتطبيق مع شريط التنقل السفلي ====================
     private void showMainAppShell(int initialTab) {
         stopResendTimer();
+        isEditingProfileScreen = false;
         screenContainer.removeAllViews();
 
         if (cachedProfileAvatar == null) {
@@ -1659,7 +1726,7 @@ public class MainActivity extends Activity {
         LinearLayout barWrapper = new LinearLayout(this);
         barWrapper.setOrientation(LinearLayout.VERTICAL);
         barWrapper.setBackgroundColor(COLOR_SURFACE);
-        barWrapper.setPadding(rdp(8), rdp(6), rdp(8), dp(getBottomSafePaddingDp()));
+        barWrapper.setPadding(rdp(8), rdp(6), rdp(8), getBottomSafePaddingPx());
 
         View topDivider = new View(this);
         topDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
@@ -1780,6 +1847,9 @@ public class MainActivity extends Activity {
 
     private void switchMainTab(int tab) {
         activeMainTab = tab;
+        if (tab != TAB_PROFILE) {
+            isEditingProfileScreen = false;
+        }
         refreshBottomBarSelection(tab);
 
         if (mainTabContentContainer == null) return;
@@ -1787,6 +1857,15 @@ public class MainActivity extends Activity {
         activeMessagesListView = null;
         activeMessagesScrollView = null;
         activeRoomOnlineCounterView = null;
+        activeReplyPreviewBar = null;
+        activeReplyPreviewText = null;
+        activePinnedBannerView = null;
+
+        boolean insideConversation = (tab == TAB_CHATS && activeGlobalRoomTag != null)
+                || (tab == TAB_PROFILE && isEditingProfileScreen);
+        if (bottomNavBar != null) {
+            bottomNavBar.setVisibility(insideConversation ? View.GONE : View.VISIBLE);
+        }
 
         switch (tab) {
             case TAB_REELS:
@@ -1796,7 +1875,11 @@ public class MainActivity extends Activity {
                 mainTabContentContainer.addView(buildPurchasesEmptyTabView());
                 break;
             case TAB_PROFILE:
-                mainTabContentContainer.addView(buildProfileTabView());
+                if (isEditingProfileScreen) {
+                    mainTabContentContainer.addView(buildFullEditProfileView());
+                } else {
+                    mainTabContentContainer.addView(buildProfileTabView());
+                }
                 break;
             case TAB_ROOMS:
                 mainTabContentContainer.addView(buildRoomsTabView());
@@ -1827,7 +1910,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(COLOR_BG);
-        root.setPadding(rdp(16), dp(getTopSafePaddingDp() + 8), rdp(16), rdp(22));
+        root.setPadding(rdp(16), getTopSafePaddingPx() + rdp(6), rdp(16), rdp(22));
 
         TextView sectionLabel = new TextView(this);
         sectionLabel.setText("غرف الدردشة المفتوحة");
@@ -1959,6 +2042,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 activeGlobalRoomTag = hashtagTitle;
+                replyingToMessage = null;
                 switchMainTab(TAB_CHATS);
             }
         });
@@ -1966,7 +2050,7 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    // ==================== شاشة المحادثة داخل الغرفة (نظام مجموعات تليجرام: صورة + اسم + حذف + نسخ + سمايل) ====================
+    // ==================== شاشة المحادثة داخل الغرفة ====================
     private View buildGlobalRoomConversationView(final String roomTag) {
         final String currentSenderName = getCurrentDisplayName();
         final String currentSenderHandle = prefs.getString(KEY_USERNAME, "@mada_user");
@@ -1983,7 +2067,7 @@ public class MainActivity extends Activity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setBackgroundColor(COLOR_SURFACE);
-        topBar.setPadding(rdp(12), dp(getTopSafePaddingDp() + 4), rdp(12), rdp(12));
+        topBar.setPadding(rdp(12), getTopSafePaddingPx() + rdp(4), rdp(12), rdp(12));
 
         TextView backToRoomsBtn = new TextView(this);
         backToRoomsBtn.setText("→ الغرف");
@@ -1997,6 +2081,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 activeGlobalRoomTag = null;
+                replyingToMessage = null;
                 switchMainTab(TAB_CHATS);
             }
         });
@@ -2034,7 +2119,18 @@ public class MainActivity extends Activity {
         headerDivider.setBackgroundColor(COLOR_BORDER);
         root.addView(headerDivider);
 
-        // منطقة الرسائل: تأخذ وزن 1 وتنكمش تلقائياً عند فتح الكيبورد
+        // شريط الرسالة المثبتة أعلى الغرفة إذا وجدت
+        activePinnedBannerView = new TextView(this);
+        activePinnedBannerView.setTextColor(COLOR_TEXT_PRIMARY);
+        activePinnedBannerView.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(12f));
+        activePinnedBannerView.setTypeface(Typeface.DEFAULT_BOLD);
+        activePinnedBannerView.setSingleLine(true);
+        activePinnedBannerView.setEllipsize(TextUtils.TruncateAt.END);
+        activePinnedBannerView.setBackgroundColor(COLOR_BUBBLE_IN);
+        activePinnedBannerView.setPadding(rdp(14), rdp(7), rdp(14), rdp(7));
+        refreshPinnedMessageBanner(roomTag);
+        root.addView(activePinnedBannerView);
+
         activeMessagesScrollView = new ScrollView(this);
         activeMessagesScrollView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -2051,13 +2147,45 @@ public class MainActivity extends Activity {
         renderRoomMessages(roomTag, loadLocalRoomMessages(roomTag), currentSenderHandle);
         root.addView(activeMessagesScrollView);
 
-        // شريط الكتابة السفلي: يبقى مرئياً فوق الكيبورد دائماً بأسلوب تليجرام
+        // شريط معاينة الرد على رسالة محددة
+        activeReplyPreviewBar = new LinearLayout(this);
+        activeReplyPreviewBar.setOrientation(LinearLayout.HORIZONTAL);
+        activeReplyPreviewBar.setGravity(Gravity.CENTER_VERTICAL);
+        activeReplyPreviewBar.setBackgroundColor(COLOR_BUBBLE_IN);
+        activeReplyPreviewBar.setPadding(rdp(12), rdp(7), rdp(12), rdp(7));
+        activeReplyPreviewBar.setVisibility(View.GONE);
+
+        activeReplyPreviewText = new TextView(this);
+        activeReplyPreviewText.setTextColor(COLOR_ACCENT);
+        activeReplyPreviewText.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(12f));
+        activeReplyPreviewText.setSingleLine(true);
+        activeReplyPreviewText.setEllipsize(TextUtils.TruncateAt.END);
+        activeReplyPreviewText.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView cancelReplyBtn = new TextView(this);
+        cancelReplyBtn.setText("✕");
+        cancelReplyBtn.setTextColor(COLOR_TEXT_SECONDARY);
+        cancelReplyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
+        cancelReplyBtn.setPadding(rdp(8), rdp(2), rdp(4), rdp(2));
+        cancelReplyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                replyingToMessage = null;
+                activeReplyPreviewBar.setVisibility(View.GONE);
+            }
+        });
+
+        activeReplyPreviewBar.addView(activeReplyPreviewText);
+        activeReplyPreviewBar.addView(cancelReplyBtn);
+        root.addView(activeReplyPreviewBar);
+
+        // شريط الكتابة السفلي الملتصق بالكيبورد مباشرة بدون فراغات زائدة
         LinearLayout composerBar = new LinearLayout(this);
         composerBar.setTag("MADA_COMPOSER_BAR");
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
         composerBar.setGravity(Gravity.BOTTOM);
         composerBar.setBackgroundColor(COLOR_SURFACE);
-        composerBar.setPadding(rdp(10), rdp(8), rdp(10), rdp(10));
+        composerBar.setPadding(rdp(10), rdp(8), rdp(10), Math.max(rdp(10), getBottomSafePaddingPx() / 2));
 
         final EditText messageInput = new EditText(this);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -2080,11 +2208,11 @@ public class MainActivity extends Activity {
                     activeMessagesScrollView.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            if (activeMessagesScrollView != null) {
+                            if (!isFinishing() && !isDestroyed() && activeMessagesScrollView != null) {
                                 activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
                             }
                         }
-                    }, 220);
+                    }, 180);
                 }
             }
         });
@@ -2103,6 +2231,9 @@ public class MainActivity extends Activity {
                 String msgId = "msg_" + nowMs + "_" + (100 + new Random().nextInt(899));
                 String myAvatarB64 = prefs.getString(KEY_AVATAR_B64, "");
 
+                String rSender = replyingToMessage != null ? replyingToMessage.senderName : "";
+                String rText = replyingToMessage != null ? replyingToMessage.text : "";
+
                 ChatMessageItem item = new ChatMessageItem(
                         msgId,
                         currentSenderName,
@@ -2111,8 +2242,15 @@ public class MainActivity extends Activity {
                         text,
                         nowTime,
                         nowMs,
-                        new HashMap<String, Integer>()
+                        new HashMap<String, Integer>(),
+                        rSender,
+                        rText
                 );
+
+                replyingToMessage = null;
+                if (activeReplyPreviewBar != null) {
+                    activeReplyPreviewBar.setVisibility(View.GONE);
+                }
 
                 appendMessageToLocalStore(roomTag, item);
                 messageInput.setText("");
@@ -2133,6 +2271,17 @@ public class MainActivity extends Activity {
         bindTelegramKeyboardComposer(root, composerBar, activeMessagesScrollView);
         pingPresenceAndFetchCloudData();
         return root;
+    }
+
+    private void refreshPinnedMessageBanner(String roomTag) {
+        if (activePinnedBannerView == null) return;
+        String pinned = prefs.getString(KEY_PINNED_MSG_PREFIX + getRoomKey(roomTag), "");
+        if (TextUtils.isEmpty(pinned)) {
+            activePinnedBannerView.setVisibility(View.GONE);
+        } else {
+            activePinnedBannerView.setText("📌 مثبتة: " + pinned);
+            activePinnedBannerView.setVisibility(View.VISIBLE);
+        }
     }
 
     private void renderRoomMessages(final String roomTag, List<ChatMessageItem> messages, final String currentSenderHandle) {
@@ -2169,7 +2318,7 @@ public class MainActivity extends Activity {
             activeMessagesScrollView.post(new Runnable() {
                 @Override
                 public void run() {
-                    if (activeMessagesScrollView != null) {
+                    if (!isFinishing() && !isDestroyed() && activeMessagesScrollView != null) {
                         activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
                     }
                 }
@@ -2214,15 +2363,41 @@ public class MainActivity extends Activity {
             bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_BORDER, rdp(16), 1));
         }
 
-        // إظهار اسم المرسل دائماً في المجموعة لتوضيح هوية كل رسالة بشكل احترافي
         TextView senderView = new TextView(this);
         senderView.setText(isOutgoing ? (item.senderName + " (أنت)") : item.senderName);
-        senderView.setTextColor(isOutgoing ? Color.parseColor("#7DD3FC") : COLOR_ACCENT);
+        senderView.setTextColor(isOutgoing ? COLOR_GLOW : COLOR_ACCENT);
         senderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(11.5f));
         senderView.setTypeface(Typeface.DEFAULT_BOLD);
         senderView.setSingleLine(true);
         senderView.setEllipsize(TextUtils.TruncateAt.END);
         bubbleCard.addView(senderView);
+
+        // عرض اقتباس الرد إن وجد
+        if (!TextUtils.isEmpty(item.replyToText)) {
+            LinearLayout replyBox = new LinearLayout(this);
+            replyBox.setOrientation(LinearLayout.VERTICAL);
+            replyBox.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_ACCENT, rdp(10), 1));
+            replyBox.setPadding(rdp(9), rdp(5), rdp(9), rdp(5));
+            addTopMargin(replyBox, 4);
+
+            TextView rSender = new TextView(this);
+            rSender.setText(TextUtils.isEmpty(item.replyToSender) ? "رد" : item.replyToSender);
+            rSender.setTextColor(COLOR_ACCENT);
+            rSender.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(11f));
+            rSender.setTypeface(Typeface.DEFAULT_BOLD);
+            rSender.setSingleLine(true);
+
+            TextView rBody = new TextView(this);
+            rBody.setText(item.replyToText);
+            rBody.setTextColor(COLOR_TEXT_SECONDARY);
+            rBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(11.5f));
+            rBody.setMaxLines(2);
+            rBody.setEllipsize(TextUtils.TruncateAt.END);
+
+            replyBox.addView(rSender);
+            replyBox.addView(rBody);
+            bubbleCard.addView(replyBox);
+        }
 
         LinearLayout bodyAndTimeRow = new LinearLayout(this);
         bodyAndTimeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2270,7 +2445,6 @@ public class MainActivity extends Activity {
 
         messageColumn.addView(bubbleCard);
 
-        // عرض التفاعلات بالسمايلات إذا وُجدت على الرسالة
         if (item.reactions != null && !item.reactions.isEmpty()) {
             LinearLayout reactionsBar = new LinearLayout(this);
             reactionsBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -2395,7 +2569,6 @@ public class MainActivity extends Activity {
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(rdp(18), rdp(14), rdp(18), rdp(10));
 
-        // صف السمايلات السريعة للتفاعل بأسلوب تليجرام
         TextView reactTitle = new TextView(ctx);
         reactTitle.setText("تفاعل بسمايل");
         reactTitle.setTextColor(COLOR_TEXT_SECONDARY);
@@ -2416,10 +2589,10 @@ public class MainActivity extends Activity {
             emojiBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(22f));
             emojiBtn.setGravity(Gravity.CENTER);
             emojiBtn.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, rdp(14), 1));
-            emojiBtn.setPadding(rdp(10), rdp(6), rdp(10), rdp(6));
+            emojiBtn.setPadding(rdp(8), rdp(6), rdp(8), rdp(6));
             LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            ep.setMarginEnd(rdp(4));
-            ep.setMarginStart(rdp(4));
+            ep.setMarginEnd(rdp(3));
+            ep.setMarginStart(rdp(3));
             emojiBtn.setLayoutParams(ep);
             emojiBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -2432,11 +2605,44 @@ public class MainActivity extends Activity {
         }
         sheet.addView(emojiRow);
 
-        // خيار نسخ الرسالة
+        Button replyBtn = createActionButton("رد على الرسالة", true);
+        replyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
+        LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rdp(44));
+        repLp.topMargin = rdp(14);
+        replyBtn.setLayoutParams(repLp);
+        replyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                replyingToMessage = item;
+                if (activeReplyPreviewBar != null && activeReplyPreviewText != null) {
+                    activeReplyPreviewText.setText("رد على " + item.senderName + ": " + item.text);
+                    activeReplyPreviewBar.setVisibility(View.VISIBLE);
+                }
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        sheet.addView(replyBtn);
+
+        Button pinBtn = createActionButton("تثبيت الرسالة", false);
+        pinBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
+        LinearLayout.LayoutParams pinLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rdp(44));
+        pinLp.topMargin = rdp(8);
+        pinBtn.setLayoutParams(pinLp);
+        pinBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs.edit().putString(KEY_PINNED_MSG_PREFIX + getRoomKey(roomTag), item.senderName + ": " + item.text).apply();
+                refreshPinnedMessageBanner(roomTag);
+                Toast.makeText(MainActivity.this, "تم تثبيت الرسالة", Toast.LENGTH_SHORT).show();
+                if (holder[0] != null) holder[0].dismiss();
+            }
+        });
+        sheet.addView(pinBtn);
+
         Button copyBtn = createActionButton("نسخ الرسالة", false);
         copyBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
         LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rdp(44));
-        copyLp.topMargin = rdp(14);
+        copyLp.topMargin = rdp(8);
         copyBtn.setLayoutParams(copyLp);
         copyBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2451,7 +2657,6 @@ public class MainActivity extends Activity {
         });
         sheet.addView(copyBtn);
 
-        // خيار حذف الرسالة الخاصة بالمستخدم الحالي
         if (isOutgoing) {
             Button deleteBtn = createActionButton("حذف الرسالة", false);
             deleteBtn.setTextColor(COLOR_ERROR);
@@ -2500,7 +2705,9 @@ public class MainActivity extends Activity {
                         m.text,
                         m.timeText,
                         m.timestamp,
-                        nextMap
+                        nextMap,
+                        m.replyToSender,
+                        m.replyToText
                 );
                 list.set(i, updatedTarget);
                 break;
@@ -2582,7 +2789,9 @@ public class MainActivity extends Activity {
                         o.optString("text", ""),
                         o.optString("timeText", ""),
                         o.optLong("timestamp", 0L),
-                        rx
+                        rx,
+                        o.optString("replyToSender", ""),
+                        o.optString("replyToText", "")
                 ));
             }
         } catch (Exception ignored) {
@@ -2632,6 +2841,8 @@ public class MainActivity extends Activity {
                 o.put("timeText", item.timeText);
                 o.put("timestamp", item.timestamp);
                 o.put("reactions", reactionsToJson(item.reactions));
+                o.put("replyToSender", item.replyToSender);
+                o.put("replyToText", item.replyToText);
                 arr.put(o);
             }
         } catch (Exception ignored) {
@@ -2666,6 +2877,8 @@ public class MainActivity extends Activity {
                     obj.put("timeText", item.timeText);
                     obj.put("timestamp", item.timestamp);
                     obj.put("reactions", reactionsToJson(item.reactions));
+                    obj.put("replyToSender", item.replyToSender);
+                    obj.put("replyToText", item.replyToText);
                     httpPutJson(FIREBASE_DB_URL + "/rooms/" + roomKey + "/messages/" + item.id + ".json", obj.toString());
                 } catch (Exception ignored) {
                 }
@@ -2683,7 +2896,9 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    updateOnlineCountersUI(1, 1, 1);
+                    if (!isFinishing() && !isDestroyed()) {
+                        updateOnlineCountersUI(1, 1, 1);
+                    }
                 }
             });
             return;
@@ -2760,7 +2975,9 @@ public class MainActivity extends Activity {
                                                 mo.optString("text", ""),
                                                 mo.optString("timeText", ""),
                                                 mo.optLong("timestamp", 0L),
-                                                parseReactionsJson(mo.optJSONObject("reactions"))
+                                                parseReactionsJson(mo.optJSONObject("reactions")),
+                                                mo.optString("replyToSender", ""),
+                                                mo.optString("replyToText", "")
                                         );
                                         byId.put(id, cm);
                                     }
@@ -2782,6 +2999,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (isFinishing() || isDestroyed()) return;
                             updateOnlineCountersUI(finalLocal, finalIraq, finalBaghdad);
                             if (currentRoomTag != null && finalRoomMsgs != null && activeGlobalRoomTag != null && activeGlobalRoomTag.equals(currentRoomTag)) {
                                 renderRoomMessages(currentRoomTag, finalRoomMsgs, currentHandle);
@@ -2813,7 +3031,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ==================== تبويبات التطبيق الرئيسية (الريلز، المشتريات، البروفايل، الرومات) ====================
+    // ==================== تبويبات التطبيق الرئيسية ====================
     private View buildReelsTabView() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -2885,7 +3103,7 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    // ==================== الملف الشخصي بأسلوب تليجرام مع تعديل الاسم والصورة والبريد الإلكتروني ====================
+    // ==================== الملف الشخصي وشاشة تعديل الملف الشخصي المستقلة ====================
     private View buildProfileTabView() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -2898,9 +3116,8 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(rdp(20), dp(getTopSafePaddingDp() + 8), rdp(20), rdp(24));
+        content.setPadding(rdp(20), getTopSafePaddingPx() + rdp(6), rdp(20), rdp(24));
 
-        // رأس الملف الشخصي بأسلوب تليجرام (صورة دائرية واضحة + الاسم + المعرّف + حالة الاتصال)
         LinearLayout headerCard = new LinearLayout(this);
         headerCard.setOrientation(LinearLayout.VERTICAL);
         headerCard.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2912,7 +3129,7 @@ public class MainActivity extends Activity {
         ));
 
         FrameLayout avatarFrame = new FrameLayout(this);
-        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(rdp(112), rdp(112));
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(rdp(116), rdp(116));
         avatarFrame.setLayoutParams(avatarParams);
         avatarFrame.setBackground(createCircleDrawable(COLOR_INPUT_BG, COLOR_ACCENT, 3));
         avatarFrame.setPadding(rdp(4), rdp(4), rdp(4), rdp(4));
@@ -2948,7 +3165,8 @@ public class MainActivity extends Activity {
         avatarFrame.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showEditProfileDialog();
+                isEditingProfileScreen = true;
+                switchMainTab(TAB_PROFILE);
             }
         });
         headerCard.addView(avatarFrame);
@@ -2971,25 +3189,37 @@ public class MainActivity extends Activity {
         addTopMargin(handleView, 4);
         headerCard.addView(handleView);
 
-        Button editProfileBtn = createActionButton("تعديل الملف الشخصي (الاسم، الصورة، البريد)", true);
-        editProfileBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(13.5f));
+        String savedBio = prefs.getString(KEY_BIO, "").trim();
+        if (!TextUtils.isEmpty(savedBio)) {
+            TextView bioView = new TextView(this);
+            bioView.setText(savedBio);
+            bioView.setTextColor(COLOR_TEXT_SECONDARY);
+            bioView.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(13f));
+            bioView.setGravity(Gravity.CENTER);
+            addTopMargin(bioView, 6);
+            headerCard.addView(bioView);
+        }
+
+        Button editProfileBtn = createActionButton("تعديل الملف الشخصي", true);
+        editProfileBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
         LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                rdp(46)
+                rdp(48)
         );
         editLp.topMargin = rdp(16);
         editProfileBtn.setLayoutParams(editLp);
         editProfileBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showEditProfileDialog();
+                isEditingProfileScreen = true;
+                switchMainTab(TAB_PROFILE);
             }
         });
         headerCard.addView(editProfileBtn);
 
         content.addView(headerCard);
 
-        // قسم معلومات الحساب بأسلوب تليجرام
+        // قسم معلومات الحساب بدون سطر المزامنة السحابية
         LinearLayout infoCard = new LinearLayout(this);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         infoCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, rdp(18), 1));
@@ -3008,7 +3238,6 @@ public class MainActivity extends Activity {
         infoCard.addView(createProfileInfoRow("الجنس", prefs.getString(KEY_GENDER, "-")));
         int savedAge = prefs.getInt(KEY_AGE, 0);
         infoCard.addView(createProfileInfoRow("العمر", savedAge > 0 ? String.valueOf(savedAge) : "-"));
-        infoCard.addView(createProfileInfoRow("المزامنة السحابية", isCloudConfigured() ? "متصل (Firebase)" : "محلي فقط"));
 
         content.addView(infoCard);
 
@@ -3024,6 +3253,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 prefs.edit().putBoolean(KEY_IS_LOGGED_IN, false).apply();
                 activeGlobalRoomTag = null;
+                replyingToMessage = null;
                 showWelcomeScreen();
             }
         });
@@ -3033,19 +3263,74 @@ public class MainActivity extends Activity {
         return scroll;
     }
 
-    private void showEditProfileDialog() {
+    private View buildFullEditProfileView() {
         pendingEditCircularBitmap = cachedProfileAvatar;
 
-        ScrollView dlgScroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(COLOR_SURFACE);
+        topBar.setPadding(rdp(12), getTopSafePaddingPx() + rdp(4), rdp(12), rdp(12));
+
+        TextView backBtn = new TextView(this);
+        backBtn.setText("→ رجوع");
+        backBtn.setTextColor(COLOR_ACCENT);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(13.5f));
+        backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backBtn.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, rdp(12), 1));
+        backBtn.setPadding(rdp(12), rdp(6), rdp(12), rdp(6));
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                isEditingProfileScreen = false;
+                switchMainTab(TAB_PROFILE);
+            }
+        });
+
+        TextView pageTitle = new TextView(this);
+        pageTitle.setText("تعديل الملف الشخصي");
+        pageTitle.setTextColor(COLOR_TEXT_PRIMARY);
+        pageTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(17f));
+        pageTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pageTitle.setGravity(Gravity.CENTER);
+        pageTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View balanceSpacer = new View(this);
+        balanceSpacer.setLayoutParams(new LinearLayout.LayoutParams(rdp(68), dp(1)));
+
+        topBar.addView(backBtn);
+        topBar.addView(pageTitle);
+        topBar.addView(balanceSpacer);
+        root.addView(topBar);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(rdp(18), rdp(14), rdp(18), rdp(10));
+        box.setPadding(rdp(20), rdp(22), rdp(20), getBottomSafePaddingPx() + rdp(16));
+
+        FrameLayout avContainer = new FrameLayout(this);
+        avContainer.setLayoutParams(new LinearLayout.LayoutParams(rdp(126), rdp(126)));
 
         FrameLayout avFrame = new FrameLayout(this);
-        avFrame.setLayoutParams(new LinearLayout.LayoutParams(rdp(92), rdp(92)));
-        avFrame.setBackground(createCircleDrawable(COLOR_INPUT_BG, COLOR_ACCENT, 3));
-        avFrame.setPadding(rdp(3), rdp(3), rdp(3), rdp(3));
+        avFrame.setLayoutParams(new FrameLayout.LayoutParams(rdp(120), rdp(120), Gravity.CENTER));
+        avFrame.setBackground(createCircleDrawable(COLOR_SURFACE, COLOR_ACCENT, 3));
+        avFrame.setPadding(rdp(4), rdp(4), rdp(4), rdp(4));
 
         editProfileAvatarView = new ImageView(this);
         editProfileAvatarView.setLayoutParams(new FrameLayout.LayoutParams(
@@ -3062,7 +3347,7 @@ public class MainActivity extends Activity {
         editProfileAvatarFallback.setGravity(Gravity.CENTER);
         editProfileAvatarFallback.setText("صورة");
         editProfileAvatarFallback.setTextColor(COLOR_ACCENT);
-        editProfileAvatarFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(13f));
+        editProfileAvatarFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(14f));
         editProfileAvatarFallback.setTypeface(Typeface.DEFAULT_BOLD);
 
         if (pendingEditCircularBitmap != null) {
@@ -3074,99 +3359,145 @@ public class MainActivity extends Activity {
 
         avFrame.addView(editProfileAvatarView);
         avFrame.addView(editProfileAvatarFallback);
-        avFrame.setOnClickListener(new View.OnClickListener() {
+
+        TextView cameraBadge = new TextView(this);
+        cameraBadge.setText("📷");
+        cameraBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(15f));
+        cameraBadge.setGravity(Gravity.CENTER);
+        cameraBadge.setBackground(createCircleDrawable(COLOR_ACCENT, COLOR_BG, 2));
+        FrameLayout.LayoutParams camLp = new FrameLayout.LayoutParams(rdp(36), rdp(36));
+        camLp.gravity = Gravity.BOTTOM | Gravity.END;
+        cameraBadge.setLayoutParams(camLp);
+
+        avContainer.addView(avFrame);
+        avContainer.addView(cameraBadge);
+
+        View.OnClickListener pickEditPhoto = new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openImagePicker(PICK_PROFILE_EDIT_IMAGE_REQUEST);
             }
-        });
-        box.addView(avFrame);
+        };
+        avContainer.setOnClickListener(pickEditPhoto);
+        box.addView(avContainer);
 
         TextView changePhotoHint = new TextView(this);
         changePhotoHint.setText("اضغط لتغيير الصورة الشخصية");
         changePhotoHint.setTextColor(COLOR_ACCENT);
-        changePhotoHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(12f));
+        changePhotoHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(12.5f));
         changePhotoHint.setTypeface(Typeface.DEFAULT_BOLD);
-        addTopMargin(changePhotoHint, 6);
-        changePhotoHint.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openImagePicker(PICK_PROFILE_EDIT_IMAGE_REQUEST);
-            }
-        });
+        addTopMargin(changePhotoHint, 8);
+        changePhotoHint.setOnClickListener(pickEditPhoto);
         box.addView(changePhotoHint);
 
+        LinearLayout formCard = new LinearLayout(this);
+        formCard.setOrientation(LinearLayout.VERTICAL);
+        formCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, rdp(18), 1));
+        formCard.setPadding(rdp(16), rdp(18), rdp(16), rdp(18));
+        addTopMargin(formCard, 20);
+
         LinearLayout fNameBox = createLabeledInputBlock("الاسم الأول", "الاسم الأول", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
-        addTopMargin(fNameBox, 12);
         final EditText fNameEt = (EditText) fNameBox.getTag();
         fNameEt.setText(prefs.getString(KEY_FIRST_NAME, ""));
-        box.addView(fNameBox);
+        formCard.addView(fNameBox);
 
         LinearLayout lNameBox = createLabeledInputBlock("الاسم الثاني", "الاسم الثاني", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
-        addTopMargin(lNameBox, 10);
+        addTopMargin(lNameBox, 12);
         final EditText lNameEt = (EditText) lNameBox.getTag();
         lNameEt.setText(prefs.getString(KEY_LAST_NAME, ""));
-        box.addView(lNameBox);
+        formCard.addView(lNameBox);
+
+        LinearLayout userBox = createLabeledInputBlock("اسم المستخدم", "@username", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false);
+        addTopMargin(userBox, 12);
+        final EditText userEt = (EditText) userBox.getTag();
+        String currentHandle = prefs.getString(KEY_USERNAME, "@mada_user").replace("@", "");
+        userEt.setText(currentHandle);
+        formCard.addView(userBox);
+
+        LinearLayout bioBox = createLabeledInputBlock("النبذة التعريفية (Bio)", "اكتب نبذة قصيرة عنك...", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, false);
+        addTopMargin(bioBox, 12);
+        final EditText bioEt = (EditText) bioBox.getTag();
+        bioEt.setText(prefs.getString(KEY_BIO, ""));
+        formCard.addView(bioBox);
 
         LinearLayout mailBox = createLabeledInputBlock("البريد الإلكتروني", "name@example.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false);
-        addTopMargin(mailBox, 10);
+        addTopMargin(mailBox, 12);
         final EditText mailEt = (EditText) mailBox.getTag();
         mailEt.setText(prefs.getString(KEY_EMAIL, ""));
-        box.addView(mailBox);
+        formCard.addView(mailBox);
 
-        dlgScroll.addView(box);
+        box.addView(formCard);
 
-        new AlertDialog.Builder(this)
-                .setTitle("تعديل الملف الشخصي")
-                .setView(dlgScroll)
-                .setPositiveButton("حفظ التعديلات", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        String newFirst = fNameEt.getText().toString().trim();
-                        String newLast = lNameEt.getText().toString().trim();
-                        String newEmail = mailEt.getText().toString().trim().toLowerCase(Locale.ROOT);
+        Button saveBtn = createActionButton("حفظ التعديلات", true);
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                rdp(52)
+        );
+        saveLp.topMargin = rdp(22);
+        saveBtn.setLayoutParams(saveLp);
+        saveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String newFirst = fNameEt.getText().toString().trim();
+                String newLast = lNameEt.getText().toString().trim();
+                String cleanHandle = userEt.getText().toString().replace("@", "").trim().toLowerCase(Locale.ROOT);
+                String newBio = bioEt.getText().toString().trim();
+                String newEmail = mailEt.getText().toString().trim().toLowerCase(Locale.ROOT);
 
-                        if (newFirst.isEmpty() && newLast.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "يرجى إدخال الاسم", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        if (newEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(newEmail).matches()) {
-                            Toast.makeText(MainActivity.this, "يرجى إدخال بريد إلكتروني صحيح", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
+                if (newFirst.isEmpty() && newLast.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "يرجى إدخال الاسم", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (cleanHandle.length() < 3) {
+                    userEt.setError("اسم المستخدم يجب أن يكون 3 أحرف على الأقل");
+                    userEt.requestFocus();
+                    return;
+                }
+                if (newEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(newEmail).matches()) {
+                    mailEt.setError("يرجى إدخال بريد إلكتروني صحيح");
+                    mailEt.requestFocus();
+                    return;
+                }
 
-                        String avatarB64 = prefs.getString(KEY_AVATAR_B64, "");
-                        if (pendingEditCircularBitmap != null) {
-                            cachedProfileAvatar = createCircularBitmap(pendingEditCircularBitmap);
-                            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                            cachedProfileAvatar.compress(Bitmap.CompressFormat.PNG, 85, baos);
-                            avatarB64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT);
-                        }
+                String formattedHandle = "@" + cleanHandle;
+                String avatarB64 = prefs.getString(KEY_AVATAR_B64, "");
+                if (pendingEditCircularBitmap != null) {
+                    cachedProfileAvatar = createCircularBitmap(pendingEditCircularBitmap);
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    cachedProfileAvatar.compress(Bitmap.CompressFormat.PNG, 85, baos);
+                    avatarB64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT);
+                }
 
-                        prefs.edit()
-                                .putString(KEY_FIRST_NAME, newFirst)
-                                .putString(KEY_LAST_NAME, newLast)
-                                .putString(KEY_EMAIL, newEmail)
-                                .putString(KEY_AVATAR_B64, avatarB64)
-                                .apply();
+                prefs.edit()
+                        .putString(KEY_FIRST_NAME, newFirst)
+                        .putString(KEY_LAST_NAME, newLast)
+                        .putString(KEY_USERNAME, formattedHandle)
+                        .putString(KEY_BIO, newBio)
+                        .putString(KEY_EMAIL, newEmail)
+                        .putString(KEY_AVATAR_B64, avatarB64)
+                        .apply();
 
-                        uploadAccountToCloud(
-                                newFirst,
-                                newLast,
-                                prefs.getString(KEY_USERNAME, "@mada_user"),
-                                newEmail,
-                                prefs.getString(KEY_PASSWORD, ""),
-                                prefs.getString(KEY_GENDER, ""),
-                                prefs.getInt(KEY_AGE, 0),
-                                avatarB64
-                        );
+                uploadAccountToCloud(
+                        newFirst,
+                        newLast,
+                        formattedHandle,
+                        newEmail,
+                        prefs.getString(KEY_PASSWORD, ""),
+                        prefs.getString(KEY_GENDER, ""),
+                        prefs.getInt(KEY_AGE, 0),
+                        avatarB64
+                );
 
-                        Toast.makeText(MainActivity.this, "تم تحديث الملف الشخصي بنجاح", Toast.LENGTH_SHORT).show();
-                        switchMainTab(TAB_PROFILE);
-                    }
-                })
-                .setNegativeButton("إلغاء", null)
-                .show();
+                isEditingProfileScreen = false;
+                Toast.makeText(MainActivity.this, "تم حفظ تعديلات الملف الشخصي بنجاح", Toast.LENGTH_SHORT).show();
+                switchMainTab(TAB_PROFILE);
+            }
+        });
+        box.addView(saveBtn);
+
+        scroll.addView(box);
+        root.addView(scroll);
+        return root;
     }
 
     private LinearLayout createProfileInfoRow(String label, String value) {
@@ -3390,6 +3721,58 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==================== أيقونة عين متجهة احترافية لكلمة المرور ====================
+    private Drawable createPasswordEyeDrawable(final boolean passwordVisible) {
+        return new Drawable() {
+            @Override
+            public void draw(Canvas canvas) {
+                Rect bounds = getBounds();
+                int w = bounds.width();
+                int h = bounds.height();
+                if (w <= 0 || h <= 0) return;
+
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(2f, Math.min(w, h) * 0.085f));
+                paint.setStrokeCap(Paint.Cap.ROUND);
+                paint.setStrokeJoin(Paint.Join.ROUND);
+                paint.setColor(passwordVisible ? COLOR_ACCENT : COLOR_TEXT_SECONDARY);
+
+                float cx = w * 0.5f;
+                float cy = h * 0.5f;
+                float eyeHalfW = w * 0.34f;
+                float eyeHalfH = h * 0.19f;
+
+                Path eyePath = new Path();
+                eyePath.moveTo(cx - eyeHalfW, cy);
+                eyePath.quadTo(cx, cy - eyeHalfH * 1.45f, cx + eyeHalfW, cy);
+                eyePath.quadTo(cx, cy + eyeHalfH * 1.45f, cx - eyeHalfW, cy);
+                eyePath.close();
+                canvas.drawPath(eyePath, paint);
+
+                Paint pupilPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                pupilPaint.setStyle(Paint.Style.FILL);
+                pupilPaint.setColor(passwordVisible ? COLOR_ACCENT : COLOR_TEXT_SECONDARY);
+                canvas.drawCircle(cx, cy, Math.min(w, h) * 0.085f, pupilPaint);
+
+                if (!passwordVisible) {
+                    canvas.drawLine(cx - eyeHalfW * 0.85f, cy + eyeHalfH * 1.25f, cx + eyeHalfW * 0.85f, cy - eyeHalfH * 1.25f, paint);
+                }
+            }
+
+            @Override
+            public void setAlpha(int alpha) {}
+
+            @Override
+            public void setColorFilter(ColorFilter colorFilter) {}
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+        };
+    }
+
     // ==================== أدوات بناء الواجهات وحقول كلمة المرور مع زر الإظهار والإخفاء ====================
     private LinearLayout createLabeledInputBlock(String label, String hint, int inputType, boolean isPassword) {
         LinearLayout block = new LinearLayout(this);
@@ -3432,12 +3815,10 @@ public class MainActivity extends Activity {
             input.setPadding(rdp(4), rdp(6), rdp(6), rdp(6));
             input.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-            final TextView toggleEyeBtn = new TextView(this);
-            toggleEyeBtn.setText("👁");
-            toggleEyeBtn.setTextColor(COLOR_ACCENT);
-            toggleEyeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(16f));
-            toggleEyeBtn.setGravity(Gravity.CENTER);
-            toggleEyeBtn.setLayoutParams(new LinearLayout.LayoutParams(rdp(38), ViewGroup.LayoutParams.MATCH_PARENT));
+            final ImageView toggleEyeBtn = new ImageView(this);
+            toggleEyeBtn.setLayoutParams(new LinearLayout.LayoutParams(rdp(38), rdp(38)));
+            toggleEyeBtn.setPadding(rdp(6), rdp(6), rdp(6), rdp(6));
+            toggleEyeBtn.setImageDrawable(createPasswordEyeDrawable(false));
             toggleEyeBtn.setTag(Boolean.FALSE);
 
             toggleEyeBtn.setOnClickListener(new View.OnClickListener() {
@@ -3448,11 +3829,11 @@ public class MainActivity extends Activity {
                     int selEnd = input.getSelectionEnd();
                     if (!visible) {
                         input.setTransformationMethod(SingleLineTransformationMethod.getInstance());
-                        toggleEyeBtn.setText("🙈");
+                        toggleEyeBtn.setImageDrawable(createPasswordEyeDrawable(true));
                         toggleEyeBtn.setTag(Boolean.TRUE);
                     } else {
                         input.setTransformationMethod(PasswordTransformationMethod.getInstance());
-                        toggleEyeBtn.setText("👁");
+                        toggleEyeBtn.setImageDrawable(createPasswordEyeDrawable(false));
                         toggleEyeBtn.setTag(Boolean.FALSE);
                     }
                     input.setTypeface(Typeface.DEFAULT);
@@ -3507,12 +3888,10 @@ public class MainActivity extends Activity {
         et.setBackgroundColor(Color.TRANSPARENT);
         et.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        final TextView eye = new TextView(this);
-        eye.setText("👁");
-        eye.setTextColor(COLOR_ACCENT);
-        eye.setTextSize(TypedValue.COMPLEX_UNIT_SP, rsp(16f));
-        eye.setGravity(Gravity.CENTER);
-        eye.setLayoutParams(new LinearLayout.LayoutParams(rdp(36), ViewGroup.LayoutParams.MATCH_PARENT));
+        final ImageView eye = new ImageView(this);
+        eye.setLayoutParams(new LinearLayout.LayoutParams(rdp(36), rdp(36)));
+        eye.setPadding(rdp(6), rdp(6), rdp(6), rdp(6));
+        eye.setImageDrawable(createPasswordEyeDrawable(false));
         eye.setTag(Boolean.FALSE);
         eye.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -3520,11 +3899,11 @@ public class MainActivity extends Activity {
                 boolean vis = Boolean.TRUE.equals(eye.getTag());
                 if (!vis) {
                     et.setTransformationMethod(SingleLineTransformationMethod.getInstance());
-                    eye.setText("🙈");
+                    eye.setImageDrawable(createPasswordEyeDrawable(true));
                     eye.setTag(Boolean.TRUE);
                 } else {
                     et.setTransformationMethod(PasswordTransformationMethod.getInstance());
-                    eye.setText("👁");
+                    eye.setImageDrawable(createPasswordEyeDrawable(false));
                     eye.setTag(Boolean.FALSE);
                 }
             }
@@ -3583,6 +3962,49 @@ public class MainActivity extends Activity {
         return gd;
     }
 
+    private Drawable createGlowCardDrawable(final int fillColor, final int glowColor, final int radiusPx, final int strokeWidthDp) {
+        return new Drawable() {
+            @Override
+            public void draw(Canvas canvas) {
+                Rect b = getBounds();
+                if (b.width() <= 0 || b.height() <= 0) return;
+
+                float pad = dp(8);
+                RectF rf = new RectF(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+
+                Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                glowPaint.setStyle(Paint.Style.STROKE);
+                glowPaint.setStrokeWidth(dp(6));
+                glowPaint.setColor(Color.argb(55, Color.red(glowColor), Color.green(glowColor), Color.blue(glowColor)));
+                canvas.drawRoundRect(rf, radiusPx, radiusPx, glowPaint);
+
+                Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fillPaint.setStyle(Paint.Style.FILL);
+                fillPaint.setColor(fillColor);
+                canvas.drawRoundRect(rf, radiusPx, radiusPx, fillPaint);
+
+                if (strokeWidthDp > 0) {
+                    Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    borderPaint.setStyle(Paint.Style.STROKE);
+                    borderPaint.setStrokeWidth(dp(strokeWidthDp));
+                    borderPaint.setColor(glowColor);
+                    canvas.drawRoundRect(rf, radiusPx, radiusPx, borderPaint);
+                }
+            }
+
+            @Override
+            public void setAlpha(int alpha) {}
+
+            @Override
+            public void setColorFilter(ColorFilter colorFilter) {}
+
+            @Override
+            public int getOpacity() {
+                return PixelFormat.TRANSLUCENT;
+            }
+        };
+    }
+
     private GradientDrawable createCircleDrawable(int fillColor, int strokeColor, int strokeWidthDp) {
         GradientDrawable gd = new GradientDrawable();
         gd.setShape(GradientDrawable.OVAL);
@@ -3612,7 +4034,7 @@ public class MainActivity extends Activity {
         );
     }
 
-    // ==================== ربط شريط الرسائل مع الكيبورد بأسلوب تليجرام ====================
+    // ==================== ربط شريط الرسائل مع الكيبورد بدون فراغات زائدة ====================
     private void bindTelegramKeyboardComposer(final View rootView, final View composerView, final ScrollView messagesScroll) {
         if (rootView == null || composerView == null) return;
 
@@ -3626,6 +4048,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onGlobalLayout() {
+                if (isFinishing() || isDestroyed()) return;
                 Rect rect = new Rect();
                 rootView.getWindowVisibleDisplayFrame(rect);
 
@@ -3637,12 +4060,12 @@ public class MainActivity extends Activity {
                 if (effectiveKeyboard != previousKeyboardHeight) {
                     previousKeyboardHeight = effectiveKeyboard;
 
-                    int bottomLift = effectiveKeyboard > 0 ? Math.max(0, effectiveKeyboard - dp(28)) : 0;
+                    int bottomLift = effectiveKeyboard > 0 ? Math.max(0, effectiveKeyboard - Math.max(0, systemBottomInsetPx)) : 0;
                     composerView.setTranslationY(-bottomLift);
                     composerView.bringToFront();
 
                     if (messagesScroll != null) {
-                        int extraPad = effectiveKeyboard > 0 ? (bottomLift + dp(16)) : rdp(12);
+                        int extraPad = effectiveKeyboard > 0 ? (bottomLift + dp(12)) : rdp(12);
                         messagesScroll.setPadding(
                                 messagesScroll.getPaddingLeft(),
                                 messagesScroll.getPaddingTop(),
@@ -3652,7 +4075,9 @@ public class MainActivity extends Activity {
                         messagesScroll.post(new Runnable() {
                             @Override
                             public void run() {
-                                messagesScroll.fullScroll(View.FOCUS_DOWN);
+                                if (!isFinishing() && !isDestroyed() && messagesScroll != null) {
+                                    messagesScroll.fullScroll(View.FOCUS_DOWN);
+                                }
                             }
                         });
                     }
