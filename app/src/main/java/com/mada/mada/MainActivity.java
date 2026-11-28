@@ -2771,4 +2771,125 @@ public class MainActivity extends Activity {
                 getResources().getDisplayMetrics()
         );
     }
+        // ==================== نظام الرجوع والإيماءات + شريط الرسائل بأسلوب تليجرام ====================
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                handleTelegramBackNavigation();
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void handleTelegramBackNavigation() {
+        if (isLoggedInNow()) {
+            if (activeMainTab == TAB_CHATS && activeGlobalRoomTag != null) {
+                activeGlobalRoomTag = null;
+                switchMainTab(TAB_CHATS);
+                return;
+            }
+            if (activeMainTab != TAB_CHATS) {
+                switchMainTab(TAB_CHATS);
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastBackPressedMillis <= BACK_EXIT_WINDOW_MS) {
+                finish();
+            } else {
+                lastBackPressedMillis = now;
+                Toast.makeText(this, "اضغط رجوع مرة أخرى للخروج من التطبيق", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+
+        if (screenContainer != null && screenContainer.getChildCount() > 0) {
+            showWelcomeScreen();
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastBackPressedMillis <= BACK_EXIT_WINDOW_MS) {
+            finish();
+        } else {
+            lastBackPressedMillis = now;
+            Toast.makeText(this, "اضغط رجوع مرة أخرى للخروج من التطبيق", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void bindTelegramKeyboardComposer(final View rootView, final View composerView, final ScrollView messagesScroll) {
+        if (rootView == null || composerView == null) return;
+
+        getWindow().setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+        );
+
+        rootView.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            private int previousKeyboardHeight = -1;
+
+            @Override
+            public void onGlobalLayout() {
+                android.graphics.Rect rect = new android.graphics.Rect();
+                rootView.getWindowVisibleDisplayFrame(rect);
+
+                int screenHeight = rootView.getRootView().getHeight();
+                int visibleBottom = rect.bottom;
+                int keyboardHeight = Math.max(0, screenHeight - visibleBottom);
+                int effectiveKeyboard = keyboardHeight > dp(120) ? keyboardHeight : 0;
+
+                if (effectiveKeyboard != previousKeyboardHeight) {
+                    previousKeyboardHeight = effectiveKeyboard;
+
+                    int bottomLift = effectiveKeyboard > 0 ? Math.max(0, effectiveKeyboard - dp(28)) : 0;
+                    composerView.setTranslationY(-bottomLift);
+                    composerView.bringToFront();
+
+                    if (messagesScroll != null) {
+                        int extraPad = effectiveKeyboard > 0 ? (bottomLift + dp(16)) : dp(12);
+                        messagesScroll.setPadding(
+                                messagesScroll.getPaddingLeft(),
+                                messagesScroll.getPaddingTop(),
+                                messagesScroll.getPaddingRight(),
+                                extraPad
+                        );
+                        messagesScroll.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                messagesScroll.fullScroll(View.FOCUS_DOWN);
+                            }
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    private void attachTelegramComposerToActiveRoom() {
+        if (activeMainTab != TAB_CHATS || activeGlobalRoomTag == null) return;
+        final View rootView = mainTabContentContainer != null
+                ? mainTabContentContainer.getChildAt(0)
+                : getWindow().getDecorView().findViewById(android.R.id.content);
+        if (rootView == null) return;
+
+        View composer = madaLocateComposerBar(rootView);
+        if (composer != null) {
+            bindTelegramKeyboardComposer(rootView, composer, activeMessagesScrollView);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mainTabContentContainer != null) {
+            mainTabContentContainer.post(new Runnable() {
+                @Override
+                public void run() {
+                    attachTelegramComposerToActiveRoom();
+                }
+            });
+        }
+    }
+
 }
