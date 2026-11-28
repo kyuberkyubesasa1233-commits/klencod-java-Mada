@@ -2323,8 +2323,17 @@ public class MainActivity extends Activity {
         view.setLayoutParams(params);
     }
 
-    private int dp(int value) {
+        private int dp(int value) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
                 value,
-         
+                getResources().getDisplayMetrics()
+        ));
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopResendTimer();
+        super.onDestroy();
+    }
+}
