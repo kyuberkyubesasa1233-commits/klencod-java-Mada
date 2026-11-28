@@ -1,6 +1,4 @@
 // Root build.gradle
-// ملاحظة: repositories معرّفة في settings.gradle فقط.
-
 plugins {
     id 'com.android.application' version '8.5.2' apply false
     id 'com.android.library' version '8.5.2' apply false
