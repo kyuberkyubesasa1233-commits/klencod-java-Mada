@@ -89,6 +89,13 @@ public class MainActivity extends Activity {
     private static final String KEY_AGE = "age";
     private static final String KEY_AVATAR_B64 = "avatar_b64";
 
+    // تبويبات الشريط السفلي (0: الريلز، 1: المشتريات، 2: البروفايل في المنتصف، 3: الرومات، 4: الدردشة)
+    private static final int TAB_REELS = 0;
+    private static final int TAB_PURCHASES = 1;
+    private static final int TAB_PROFILE = 2;
+    private static final int TAB_ROOMS = 3;
+    private static final int TAB_CHATS = 4;
+
     private static final int PICK_IMAGE_REQUEST = 1001;
 
     private SharedPreferences prefs;
@@ -96,7 +103,12 @@ public class MainActivity extends Activity {
     private ImageView avatarImageView;
     private TextView avatarHintView;
     private Bitmap selectedCircularBitmap;
+    private Bitmap cachedProfileAvatar;
     private String selectedGender = "";
+
+    private int activeMainTab = TAB_CHATS;
+    private FrameLayout mainTabContentContainer;
+    private LinearLayout bottomNavBar;
 
     // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
     private String pendingFirstName = "";
@@ -130,7 +142,7 @@ public class MainActivity extends Activity {
         boolean isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false);
 
         if (hasAccount && isLoggedIn) {
-            showChatScreen();
+            showMainAppShell(TAB_CHATS);
         } else {
             showWelcomeScreen();
         }
@@ -143,7 +155,7 @@ public class MainActivity extends Activity {
 
         RelativeLayout root = new RelativeLayout(this);
         root.setBackgroundColor(COLOR_BG);
-        root.setPadding(dp(20), dp(24), dp(20), dp(28));
+        root.setPadding(dp(20), dp(36), dp(20), dp(54));
 
         LinearLayout headerBox = new LinearLayout(this);
         headerBox.setOrientation(LinearLayout.VERTICAL);
@@ -157,7 +169,7 @@ public class MainActivity extends Activity {
         );
         headerParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
         headerParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        headerParams.setMargins(0, dp(64), 0, 0);
+        headerParams.setMargins(0, dp(56), 0, 0);
         headerBox.setLayoutParams(headerParams);
 
         TextView appTitle = new TextView(this);
@@ -194,7 +206,7 @@ public class MainActivity extends Activity {
         );
         bottomParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
         bottomParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
-        bottomParams.setMargins(0, 0, 0, dp(10));
+        bottomParams.setMargins(0, 0, 0, dp(8));
         bottomButtonsBox.setLayoutParams(bottomParams);
 
         Button createAccountBtn = createActionButton("انشاء حساب جديد", true);
@@ -255,7 +267,7 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(20), dp(26), dp(20), dp(24));
+        content.setPadding(dp(20), dp(36), dp(20), dp(20));
 
         TextView pageTitle = new TextView(this);
         pageTitle.setText("انشاء حساب جديد");
@@ -514,7 +526,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9001);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(18));
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -646,7 +658,7 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(20), dp(32), dp(20), dp(24));
+        content.setPadding(dp(20), dp(42), dp(20), dp(20));
 
         TextView title = new TextView(this);
         title.setText("التحقق من البريد الإلكتروني");
@@ -753,7 +765,7 @@ public class MainActivity extends Activity {
                 }
 
                 stopResendTimer();
-                saveAccountAndEnterChat(
+                saveAccountAndEnterApp(
                         pendingFirstName,
                         pendingLastName,
                         pendingHandle,
@@ -774,7 +786,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9003);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(18));
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -928,7 +940,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void saveAccountAndEnterChat(
+    private void saveAccountAndEnterApp(
             String firstName,
             String lastName,
             String handle,
@@ -941,8 +953,11 @@ public class MainActivity extends Activity {
         String avatarBase64 = "";
         if (avatar != null) {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            avatar.compress(Bitmap.CompressFormat.PNG, 90, baos);
+            avatar.compress(Bitmap.CompressFormat.PNG, 85, baos);
             avatarBase64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT);
+            cachedProfileAvatar = createCircularBitmap(avatar);
+        } else {
+            cachedProfileAvatar = null;
         }
 
         prefs.edit()
@@ -959,7 +974,7 @@ public class MainActivity extends Activity {
                 .apply();
 
         Toast.makeText(this, "تم التحقق من البريد وتفعيل حسابك في Mada", Toast.LENGTH_SHORT).show();
-        showChatScreen();
+        showMainAppShell(TAB_CHATS);
     }
 
     // ==================== صفحة تسجيل الدخول ====================
@@ -984,7 +999,7 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(dp(20), dp(48), dp(20), dp(24));
+        content.setPadding(dp(20), dp(54), dp(20), dp(20));
 
         TextView brandBadge = new TextView(this);
         brandBadge.setText("Mada");
@@ -1102,7 +1117,7 @@ public class MainActivity extends Activity {
                 if (enteredEmail.equals(savedEmail) && enteredPassword.equals(savedPassword)) {
                     prefs.edit().putBoolean(KEY_IS_LOGGED_IN, true).apply();
                     Toast.makeText(MainActivity.this, "تم تسجيل الدخول واسترجاع حسابك بنجاح", Toast.LENGTH_SHORT).show();
-                    showChatScreen();
+                    showMainAppShell(TAB_CHATS);
                 } else {
                     passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
                     passwordInput.requestFocus();
@@ -1116,7 +1131,7 @@ public class MainActivity extends Activity {
         RelativeLayout bottomBar = new RelativeLayout(this);
         bottomBar.setId(9002);
         bottomBar.setBackgroundColor(COLOR_BG);
-        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(18));
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
 
         RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
                 RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -1201,15 +1216,203 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ==================== واجهة الدردشة الأساسية بعد الدخول ====================
-    private void showChatScreen() {
+    // ==================== الهيكل الرئيسي للتطبيق مع شريط التنقل السفلي ====================
+    private void showMainAppShell(int initialTab) {
         stopResendTimer();
         screenContainer.removeAllViews();
 
-        String firstName = prefs.getString(KEY_FIRST_NAME, "");
-        String lastName = prefs.getString(KEY_LAST_NAME, "");
+        if (cachedProfileAvatar == null) {
+            Bitmap savedRaw = decodeBase64Bitmap(prefs.getString(KEY_AVATAR_B64, ""));
+            if (savedRaw != null) {
+                cachedProfileAvatar = createCircularBitmap(savedRaw);
+            }
+        }
+
+        LinearLayout shellRoot = new LinearLayout(this);
+        shellRoot.setOrientation(LinearLayout.VERTICAL);
+        shellRoot.setBackgroundColor(COLOR_BG);
+        shellRoot.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        mainTabContentContainer = new FrameLayout(this);
+        mainTabContentContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+        mainTabContentContainer.setBackgroundColor(COLOR_BG);
+
+        bottomNavBar = buildTelegramStyleBottomBar();
+        LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bottomNavBar.setLayoutParams(navParams);
+
+        shellRoot.addView(mainTabContentContainer);
+        shellRoot.addView(bottomNavBar);
+        screenContainer.addView(shellRoot);
+
+        switchMainTab(initialTab);
+    }
+
+    private LinearLayout buildTelegramStyleBottomBar() {
+        LinearLayout barWrapper = new LinearLayout(this);
+        barWrapper.setOrientation(LinearLayout.VERTICAL);
+        barWrapper.setBackgroundColor(COLOR_SURFACE);
+        barWrapper.setPadding(dp(8), dp(6), dp(8), dp(46));
+
+        View topDivider = new View(this);
+        topDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        topDivider.setBackgroundColor(COLOR_BORDER);
+        barWrapper.addView(topDivider);
+
+        LinearLayout itemsRow = new LinearLayout(this);
+        itemsRow.setOrientation(LinearLayout.HORIZONTAL);
+        itemsRow.setGravity(Gravity.CENTER_VERTICAL);
+        itemsRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(62)
+        ));
+        itemsRow.setPadding(0, dp(4), 0, 0);
+
+        // ترتيب العناصر الخمسة:
+        // 0: الريلز | 1: المشتريات | 2: البروفايل (في المنتصف ومميز) | 3: الرومات | 4: الدردشة
+        itemsRow.addView(createBottomTabItem(TAB_REELS, "الريلز", "▶", false));
+        itemsRow.addView(createBottomTabItem(TAB_PURCHASES, "المشتريات", "🛍", false));
+        itemsRow.addView(createBottomTabItem(TAB_PROFILE, "البروفايل", "👤", true));
+        itemsRow.addView(createBottomTabItem(TAB_ROOMS, "الرومات", "🎙", false));
+        itemsRow.addView(createBottomTabItem(TAB_CHATS, "الدردشة", "💬", false));
+
+        barWrapper.addView(itemsRow);
+        return barWrapper;
+    }
+
+    private LinearLayout createBottomTabItem(final int tabIndex, String label, String symbol, final boolean isCenterProfile) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setTag(tabIndex);
+
+        LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                isCenterProfile ? 1.25f : 1f
+        );
+        item.setLayoutParams(itemParams);
+
+        TextView iconBadge = new TextView(this);
+        iconBadge.setTag("icon");
+        iconBadge.setGravity(Gravity.CENTER);
+        iconBadge.setText(symbol);
+        iconBadge.setTypeface(Typeface.DEFAULT_BOLD);
+
+        if (isCenterProfile) {
+            iconBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(34)));
+            iconBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        } else {
+            iconBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
+            iconBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        }
+
+        TextView labelView = new TextView(this);
+        labelView.setTag("label");
+        labelView.setGravity(Gravity.CENTER);
+        labelView.setText(label);
+        labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCenterProfile ? 11f : 10.5f);
+        labelView.setTypeface(Typeface.DEFAULT_BOLD);
+        labelView.setSingleLine(true);
+
+        LinearLayout.LayoutParams lblParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lblParams.setMargins(0, dp(2), 0, 0);
+        labelView.setLayoutParams(lblParams);
+
+        item.addView(iconBadge);
+        item.addView(labelView);
+
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchMainTab(tabIndex);
+            }
+        });
+
+        return item;
+    }
+
+    private void refreshBottomBarSelection(int selectedTab) {
+        if (bottomNavBar == null || bottomNavBar.getChildCount() < 2) return;
+        LinearLayout itemsRow = (LinearLayout) bottomNavBar.getChildAt(1);
+        for (int i = 0; i < itemsRow.getChildCount(); i++) {
+            View child = itemsRow.getChildAt(i);
+            if (!(child instanceof LinearLayout)) continue;
+            LinearLayout tabItem = (LinearLayout) child;
+            int tabId = (Integer) tabItem.getTag();
+            boolean active = (tabId == selectedTab);
+            boolean isCenterProfile = (tabId == TAB_PROFILE);
+
+            TextView iconBadge = tabItem.findViewWithTag("icon");
+            TextView labelView = tabItem.findViewWithTag("label");
+
+            if (isCenterProfile) {
+                if (active) {
+                    iconBadge.setBackground(createCardDrawable(COLOR_ACCENT, COLOR_TEXT_PRIMARY, dp(12), 2));
+                    iconBadge.setTextColor(COLOR_ON_ACCENT);
+                    labelView.setTextColor(COLOR_ACCENT);
+                } else {
+                    iconBadge.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_ACCENT, dp(12), 2));
+                    iconBadge.setTextColor(COLOR_ACCENT);
+                    labelView.setTextColor(COLOR_TEXT_PRIMARY);
+                }
+            } else {
+                if (active) {
+                    iconBadge.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_ACCENT, dp(10), 1));
+                    iconBadge.setTextColor(COLOR_ACCENT);
+                    labelView.setTextColor(COLOR_ACCENT);
+                } else {
+                    iconBadge.setBackgroundColor(Color.TRANSPARENT);
+                    iconBadge.setTextColor(COLOR_TEXT_SECONDARY);
+                    labelView.setTextColor(COLOR_TEXT_SECONDARY);
+                }
+            }
+        }
+    }
+
+    private void switchMainTab(int tab) {
+        activeMainTab = tab;
+        refreshBottomBarSelection(tab);
+
+        if (mainTabContentContainer == null) return;
+        mainTabContentContainer.removeAllViews();
+
+        switch (tab) {
+            case TAB_REELS:
+                mainTabContentContainer.addView(buildReelsTabView());
+                break;
+            case TAB_PURCHASES:
+                mainTabContentContainer.addView(buildPurchasesEmptyTabView());
+                break;
+            case TAB_PROFILE:
+                mainTabContentContainer.addView(buildProfileTabView());
+                break;
+            case TAB_ROOMS:
+                mainTabContentContainer.addView(buildRoomsTabView());
+                break;
+            case TAB_CHATS:
+            default:
+                mainTabContentContainer.addView(buildChatsTabView());
+                break;
+        }
+    }
+
+    // ==================== تبويب الدردشة ====================
+    private View buildChatsTabView() {
         String handle = prefs.getString(KEY_USERNAME, "@mada_user");
-        String avatarB64 = prefs.getString(KEY_AVATAR_B64, "");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1222,57 +1425,32 @@ public class MainActivity extends Activity {
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, 0, 1));
-        topBar.setPadding(dp(16), dp(14), dp(16), dp(14));
+        topBar.setBackgroundColor(COLOR_SURFACE);
+        topBar.setPadding(dp(16), dp(36), dp(16), dp(14));
 
-        ImageView userAvatar = new ImageView(this);
-        userAvatar.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
-        userAvatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        Bitmap savedAvatar = decodeBase64Bitmap(avatarB64);
-        if (savedAvatar != null) {
-            userAvatar.setImageBitmap(createCircularBitmap(savedAvatar));
-        } else {
-            userAvatar.setBackground(createCircleDrawable(COLOR_ACCENT, COLOR_BORDER, 1));
-        }
+        TextView title = new TextView(this);
+        title.setText("الدردشة");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        LinearLayout userInfo = new LinearLayout(this);
-        userInfo.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        infoParams.setMarginStart(dp(12));
-        infoParams.setMarginEnd(dp(8));
-        userInfo.setLayoutParams(infoParams);
+        TextView handlePill = new TextView(this);
+        handlePill.setText(handle);
+        handlePill.setTextColor(COLOR_ACCENT);
+        handlePill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        handlePill.setTypeface(Typeface.DEFAULT_BOLD);
+        handlePill.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
+        handlePill.setPadding(dp(10), dp(5), dp(10), dp(5));
 
-        TextView nameView = new TextView(this);
-        nameView.setText((firstName + " " + lastName).trim());
-        nameView.setTextColor(COLOR_TEXT_PRIMARY);
-        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-        nameView.setTypeface(Typeface.DEFAULT_BOLD);
-
-        TextView handleView = new TextView(this);
-        handleView.setText(handle);
-        handleView.setTextColor(COLOR_ACCENT);
-        handleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-
-        userInfo.addView(nameView);
-        userInfo.addView(handleView);
-
-        Button logoutBtn = createActionButton("تسجيل خروج", false);
-        logoutBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        logoutBtn.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
-        logoutBtn.setPadding(dp(12), 0, dp(12), 0);
-        logoutBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                prefs.edit().putBoolean(KEY_IS_LOGGED_IN, false).apply();
-                Toast.makeText(MainActivity.this, "تم تسجيل الخروج، يمكنك العودة بحسابك عبر تسجيل الدخول", Toast.LENGTH_SHORT).show();
-                showWelcomeScreen();
-            }
-        });
-
-        topBar.addView(userAvatar);
-        topBar.addView(userInfo);
-        topBar.addView(logoutBtn);
+        topBar.addView(title);
+        topBar.addView(handlePill);
         root.addView(topBar);
+
+        View divider = new View(this);
+        divider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        divider.setBackgroundColor(COLOR_BORDER);
+        root.addView(divider);
 
         ScrollView messagesScroll = new ScrollView(this);
         messagesScroll.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1280,14 +1458,14 @@ public class MainActivity extends Activity {
                 0,
                 1f
         ));
-        messagesScroll.setPadding(dp(16), dp(16), dp(16), dp(16));
+        messagesScroll.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         final LinearLayout messagesList = new LinearLayout(this);
         messagesList.setOrientation(LinearLayout.VERTICAL);
         messagesScroll.addView(messagesList);
 
         messagesList.addView(createChatBubble(
-                "مرحباً بك في واجهة دردشة Mada (" + handle + "). تم التحقق من بريدك الإلكتروني وحسابك جاهز الآن.",
+                "أهلاً بك في غرف محادثات Mada (" + handle + "). تم تفعيل حسابك بنجاح والواجهة جاهزة للتطوير.",
                 false
         ));
 
@@ -1297,10 +1475,10 @@ public class MainActivity extends Activity {
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
         composerBar.setGravity(Gravity.CENTER_VERTICAL);
         composerBar.setBackgroundColor(COLOR_SURFACE);
-        composerBar.setPadding(dp(12), dp(10), dp(12), dp(14));
+        composerBar.setPadding(dp(12), dp(8), dp(12), dp(10));
 
         final EditText messageInput = new EditText(this);
-        LinearLayout.LayoutParams msgInputParams = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        LinearLayout.LayoutParams msgInputParams = new LinearLayout.LayoutParams(0, dp(44), 1f);
         msgInputParams.setMarginEnd(dp(8));
         messageInput.setLayoutParams(msgInputParams);
         messageInput.setHint("اكتب رسالة...");
@@ -1309,17 +1487,16 @@ public class MainActivity extends Activity {
         messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         messageInput.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(14), 2));
         messageInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        messageInput.setSingleLine(true);
 
         Button sendBtn = createActionButton("إرسال", true);
         sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        sendBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(76), dp(46)));
+        sendBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(74), dp(44)));
         sendBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 String text = messageInput.getText().toString().trim();
-                if (text.isEmpty()) {
-                    return;
-                }
+                if (text.isEmpty()) return;
                 messagesList.addView(createChatBubble(text, true));
                 messageInput.setText("");
             }
@@ -1329,7 +1506,234 @@ public class MainActivity extends Activity {
         composerBar.addView(sendBtn);
         root.addView(composerBar);
 
-        screenContainer.addView(root);
+        return root;
+    }
+
+    // ==================== تبويب البروفايل (في المنتصف ومميز) ====================
+    private View buildProfileTabView() {
+        String firstName = prefs.getString(KEY_FIRST_NAME, "");
+        String lastName = prefs.getString(KEY_LAST_NAME, "");
+        String handle = prefs.getString(KEY_USERNAME, "@mada_user");
+        String email = prefs.getString(KEY_EMAIL, "");
+        String gender = prefs.getString(KEY_GENDER, "");
+        int age = prefs.getInt(KEY_AGE, 0);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(18), dp(42), dp(18), dp(20));
+
+        TextView headerTitle = new TextView(this);
+        headerTitle.setText("الملف الشخصي");
+        headerTitle.setTextColor(COLOR_TEXT_PRIMARY);
+        headerTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        headerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(headerTitle);
+
+        FrameLayout avatarRing = new FrameLayout(this);
+        LinearLayout.LayoutParams ringParams = new LinearLayout.LayoutParams(dp(112), dp(112));
+        ringParams.setMargins(0, dp(18), 0, dp(10));
+        avatarRing.setLayoutParams(ringParams);
+        avatarRing.setBackground(createCircleDrawable(COLOR_SURFACE, COLOR_ACCENT, 3));
+        avatarRing.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        ImageView avatarView = new ImageView(this);
+        avatarView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        avatarView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (cachedProfileAvatar != null) {
+            avatarView.setImageBitmap(cachedProfileAvatar);
+        }
+        avatarRing.addView(avatarView);
+        content.addView(avatarRing);
+
+        TextView fullNameView = new TextView(this);
+        fullNameView.setText((firstName + " " + lastName).trim());
+        fullNameView.setTextColor(COLOR_TEXT_PRIMARY);
+        fullNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        fullNameView.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(fullNameView);
+
+        TextView handleView = new TextView(this);
+        handleView.setText(handle);
+        handleView.setTextColor(COLOR_ACCENT);
+        handleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        handleView.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(handleView);
+
+        LinearLayout infoCard = new LinearLayout(this);
+        infoCard.setOrientation(LinearLayout.VERTICAL);
+        infoCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(16), 1));
+        infoCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        addTopMargin(infoCard, 20);
+
+        infoCard.addView(createProfileInfoRow("البريد الإلكتروني", email));
+        infoCard.addView(createProfileInfoRow("الجنس", gender.isEmpty() ? "-" : gender));
+        infoCard.addView(createProfileInfoRow("العمر", age > 0 ? String.valueOf(age) : "-"));
+        content.addView(infoCard);
+
+        Button logoutBtn = createActionButton("تسجيل خروج", false);
+        LinearLayout.LayoutParams logoutParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+        );
+        logoutParams.setMargins(0, dp(22), 0, 0);
+        logoutBtn.setLayoutParams(logoutParams);
+        logoutBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs.edit().putBoolean(KEY_IS_LOGGED_IN, false).apply();
+                Toast.makeText(MainActivity.this, "تم تسجيل الخروج", Toast.LENGTH_SHORT).show();
+                showWelcomeScreen();
+            }
+        });
+        content.addView(logoutBtn);
+
+        scroll.addView(content);
+        return scroll;
+    }
+
+    private LinearLayout createProfileInfoRow(String title, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(COLOR_TEXT_SECONDARY);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView valView = new TextView(this);
+        valView.setText(value);
+        valView.setTextColor(COLOR_TEXT_PRIMARY);
+        valView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        valView.setTypeface(Typeface.DEFAULT_BOLD);
+
+        row.addView(titleView);
+        row.addView(valView);
+        return row;
+    }
+
+    // ==================== تبويب الرومات للاتصال الجماعي ====================
+    private View buildRoomsTabView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        root.setPadding(dp(18), dp(42), dp(18), dp(18));
+
+        TextView title = new TextView(this);
+        title.setText("الرومات - الاتصال الجماعي");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(title);
+
+        TextView desc = new TextView(this);
+        desc.setText("مساحة مخصصة لغرف الاتصال الجماعي في Mada. سنضيف ميزات الرومات الصوتية والجماعية في الخطوة القادمة.");
+        desc.setTextColor(COLOR_TEXT_SECONDARY);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        addTopMargin(desc, 8);
+        root.addView(desc);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        card.setPadding(dp(20), dp(36), dp(20), dp(36));
+        addTopMargin(card, 20);
+
+        TextView badge = new TextView(this);
+        badge.setText("🎙 غرف الاتصال الجماعي");
+        badge.setTextColor(COLOR_ACCENT);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(badge);
+
+        TextView sub = new TextView(this);
+        sub.setText("جاهز لإضافة إنشاء الرومات والانضمام الجماعي");
+        sub.setTextColor(COLOR_TEXT_SECONDARY);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        addTopMargin(sub, 8);
+        card.addView(sub);
+
+        root.addView(card);
+        return root;
+    }
+
+    // ==================== تبويب المشتريات (فارغ حالياً كما طُلب) ====================
+    private View buildPurchasesEmptyTabView() {
+        FrameLayout emptyRoot = new FrameLayout(this);
+        emptyRoot.setBackgroundColor(COLOR_BG);
+        emptyRoot.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        return emptyRoot;
+    }
+
+    // ==================== تبويب الريلز ====================
+    private View buildReelsTabView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        root.setPadding(dp(18), dp(42), dp(18), dp(18));
+
+        TextView title = new TextView(this);
+        title.setText("الريلز");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        root.addView(title);
+
+        TextView desc = new TextView(this);
+        desc.setText("قسم المقاطع السريعة في Mada. جاهز لإضافة مشغل الفيديوهات والتفاعل في الخطوة القادمة.");
+        desc.setTextColor(COLOR_TEXT_SECONDARY);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        addTopMargin(desc, 8);
+        root.addView(desc);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        card.setPadding(dp(20), dp(36), dp(20), dp(36));
+        addTopMargin(card, 20);
+
+        TextView badge = new TextView(this);
+        badge.setText("▶ ريلز Mada");
+        badge.setTextColor(COLOR_ACCENT);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        card.addView(badge);
+
+        TextView sub = new TextView(this);
+        sub.setText("مساحة الريلز جاهزة لتطوير ميزاتها");
+        sub.setTextColor(COLOR_TEXT_SECONDARY);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        addTopMargin(sub, 8);
+        card.addView(sub);
+
+        root.addView(card);
+        return root;
     }
 
     private TextView createChatBubble(String text, boolean isOutgoing) {
