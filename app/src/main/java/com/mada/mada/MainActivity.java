@@ -860,6 +860,7 @@ public class MainActivity extends Activity {
                             + "\"service_id\":\"" + escapeJson(EMAILJS_SERVICE_ID) + "\","
                             + "\"template_id\":\"" + escapeJson(EMAILJS_TEMPLATE_ID) + "\","
                             + "\"user_id\":\"" + escapeJson(EMAILJS_PUBLIC_KEY) + "\","
+                            + "\"publicKey\":\"" + escapeJson(EMAILJS_PUBLIC_KEY) + "\","
                             + "\"template_params\":{"
                             + "\"email\":\"" + escapeJson(targetEmail) + "\","
                             + "\"to_email\":\"" + escapeJson(targetEmail) + "\","
