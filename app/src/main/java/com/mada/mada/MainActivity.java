@@ -39,15 +39,20 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.util.Date;
 import java.util.Locale;
+import java.util.Properties;
 import java.util.Random;
+
+import javax.mail.Authenticator;
+import javax.mail.Message;
+import javax.mail.PasswordAuthentication;
+import javax.mail.Session;
+import javax.mail.Transport;
+import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeMessage;
 
 public class MainActivity extends Activity {
 
@@ -64,11 +69,9 @@ public class MainActivity extends Activity {
     public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
     public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
 
-    // مفاتيح EmailJS الخاصة بحسابك
-    private static final String EMAILJS_SERVICE_ID = "service_20impc1";
-    private static final String EMAILJS_TEMPLATE_ID = "template_bzdbr9f";
-    private static final String EMAILJS_PUBLIC_KEY = "zpZIgFyubs-jJzPOd";
-    private static final String EMAILJS_ENDPOINT = "https://api.emailjs.com/api/v1.0/email/send";
+    // إعدادات إرسال البريد المباشر عبر Gmail SMTP
+    private static final String SMTP_SENDER_EMAIL = "r5tr123300@gmail.com";
+    private static final String SMTP_APP_PASSWORD = "txcuvxlisuvbxnps";
 
     // إعدادات الجلسة والأمان
     private static final long RESEND_COOLDOWN_MS = 60_000L;
@@ -622,7 +625,7 @@ public class MainActivity extends Activity {
         screenContainer.addView(root);
     }
 
-    // ==================== شاشة التحقق من البريد الإلكتروني عبر Gmail ====================
+    // ==================== شاشة التحقق من البريد الإلكتروني عبر Gmail SMTP ====================
     private void showEmailVerificationScreen(boolean sendImmediately) {
         screenContainer.removeAllViews();
 
@@ -680,7 +683,7 @@ public class MainActivity extends Activity {
         inboxCard.addView(msgHeader);
 
         final TextView msgBody = new TextView(this);
-        msgBody.setText("تم إرسال رمز التحقق إلى (" + pendingEmail + ") عبر Gmail. افتح تطبيق Gmail (صندوق الوارد أو Spam) وأدخل الرمز المكون من 6 أرقام بالأسفل.");
+        msgBody.setText("سيتم إرسال رمز التحقق إلى (" + pendingEmail + ") في Gmail. افتح بريدك وأدخل الرمز المكون من 6 أرقام بالأسفل.");
         msgBody.setTextColor(COLOR_TEXT_PRIMARY);
         msgBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
@@ -805,12 +808,12 @@ public class MainActivity extends Activity {
         resendCodeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                sendOtpToGmail(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
+                sendOtpViaGmailSmtp(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
             }
         });
 
         if (sendImmediately) {
-            sendOtpToGmail(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
+            sendOtpViaGmailSmtp(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
         }
     }
 
@@ -826,7 +829,7 @@ public class MainActivity extends Activity {
         return String.format(Locale.US, "%06d", num);
     }
 
-    private void sendOtpToGmail(
+    private void sendOtpViaGmailSmtp(
             final String targetEmail,
             final TextView statusView,
             final Button resendBtn,
@@ -838,79 +841,60 @@ public class MainActivity extends Activity {
         stopResendTimer();
         resendBtn.setEnabled(false);
         verifyBtn.setEnabled(false);
-        statusView.setText("جاري إرسال رمز التحقق إلى " + targetEmail + " في Gmail...");
+        statusView.setText("جاري إرسال رمز التحقق إلى " + targetEmail + " عبر Gmail...");
 
         new Thread(new Runnable() {
             @Override
             public void run() {
-                int responseCode = -1;
-                String serverResponseText = "";
+                String errorMessage = null;
                 try {
-                    URL url = new URL(EMAILJS_ENDPOINT);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-                    conn.setRequestProperty("Accept", "application/json");
-                    conn.setRequestProperty("Origin", "https://dashboard.emailjs.com");
-                    conn.setDoOutput(true);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(15000);
+                    Properties props = new Properties();
+                    props.put("mail.smtp.host", "smtp.gmail.com");
+                    props.put("mail.smtp.socketFactory.port", "465");
+                    props.put("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
+                    props.put("mail.smtp.auth", "true");
+                    props.put("mail.smtp.port", "465");
 
-                    String jsonPayload = "{"
-                            + "\"service_id\":\"" + escapeJson(EMAILJS_SERVICE_ID) + "\","
-                            + "\"template_id\":\"" + escapeJson(EMAILJS_TEMPLATE_ID) + "\","
-                            + "\"user_id\":\"" + escapeJson(EMAILJS_PUBLIC_KEY) + "\","
-                            + "\"template_params\":{"
-                            + "\"email\":\"" + escapeJson(targetEmail) + "\","
-                            + "\"to_email\":\"" + escapeJson(targetEmail) + "\","
-                            + "\"passcode\":\"" + escapeJson(generatedOtpCode) + "\","
-                            + "\"otp_code\":\"" + escapeJson(generatedOtpCode) + "\""
-                            + "}"
-                            + "}";
-
-                    OutputStream os = conn.getOutputStream();
-                    os.write(jsonPayload.getBytes("UTF-8"));
-                    os.flush();
-                    os.close();
-
-                    responseCode = conn.getResponseCode();
-                    InputStream stream = (responseCode >= 200 && responseCode < 300)
-                            ? conn.getInputStream()
-                            : conn.getErrorStream();
-
-                    if (stream != null) {
-                        BufferedReader reader = new BufferedReader(new InputStreamReader(stream, "UTF-8"));
-                        StringBuilder sb = new StringBuilder();
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            sb.append(line);
+                    Session session = Session.getInstance(props, new Authenticator() {
+                        @Override
+                        protected PasswordAuthentication getPasswordAuthentication() {
+                            return new PasswordAuthentication(SMTP_SENDER_EMAIL, SMTP_APP_PASSWORD);
                         }
-                        reader.close();
-                        serverResponseText = sb.toString();
-                    }
-                    conn.disconnect();
+                    });
+
+                    MimeMessage message = new MimeMessage(session);
+                    message.setFrom(new InternetAddress(SMTP_SENDER_EMAIL, "Mada", "UTF-8"));
+                    message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(targetEmail));
+                    message.setSubject("رمز التحقق الخاص بحسابك في Mada", "UTF-8");
+                    message.setSentDate(new Date());
+                    message.setText(
+                            "مرحباً بك في منصة Mada\n\n"
+                                    + "رمز التحقق الخاص بك هو: " + generatedOtpCode + "\n"
+                                    + "صالح لمدة 10 دقائق.\n\n"
+                                    + "إذا لم تطلب هذا الرمز فتجاهل الرسالة.",
+                            "UTF-8"
+                    );
+
+                    Transport.send(message);
                 } catch (Exception e) {
-                    serverResponseText = e.getMessage();
+                    errorMessage = e.getMessage();
                 }
 
-                final int finalCode = responseCode;
-                final String finalResp = serverResponseText;
-
+                final String finalError = errorMessage;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
                         verifyBtn.setEnabled(true);
 
-                        if (finalCode >= 200 && finalCode < 300) {
+                        if (finalError == null) {
                             statusView.setText("تم إرسال رمز التحقق إلى " + targetEmail + " في Gmail. تفقد صندوق الوارد أو Spam وأدخل الرمز هنا.");
-                            Toast.makeText(MainActivity.this, "تم إرسال الرمز إلى Gmail", Toast.LENGTH_LONG).show();
+                            Toast.makeText(MainActivity.this, "تم إرسال الرمز إلى Gmail بنجاح", Toast.LENGTH_LONG).show();
                             startResendTimer(resendBtn);
                         } else {
                             resendBtn.setEnabled(true);
                             resendBtn.setText("إعادة إرسال");
-                            String detail = TextUtils.isEmpty(finalResp) ? "" : (" - " + finalResp);
-                            statusView.setText("تعذر إرسال الرمز (" + finalCode + ")" + detail);
-                            Toast.makeText(MainActivity.this, "فشل الإرسال (" + finalCode + ")" + detail, Toast.LENGTH_LONG).show();
+                            statusView.setText("تعذر الإرسال: " + finalError);
+                            Toast.makeText(MainActivity.this, "فشل الإرسال: " + finalError, Toast.LENGTH_LONG).show();
                         }
                     }
                 });
@@ -942,11 +926,6 @@ public class MainActivity extends Activity {
             resendTimer.cancel();
             resendTimer = null;
         }
-    }
-
-    private String escapeJson(String value) {
-        if (value == null) return "";
-        return value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private void saveAccountAndEnterChat(
