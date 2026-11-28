@@ -1,14 +1,34 @@
 package com.mada.mada;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.CountDownTimer;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.util.Base64;
+import android.util.Patterns;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -19,7 +39,10 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RelativeLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -27,852 +50,243 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Random;
+import java.util.Set;
+
+import javax.mail.Authenticator;
+import javax.mail.Message;
+import javax.mail.PasswordAuthentication;
+import javax.mail.Session;
+import javax.mail.Transport;
+import javax.mail.internet.InternetAddress;
+import javax.mail.internet.MimeMessage;
 
 public class MainActivity extends Activity {
 
-    private static final String PREFS_NAME = "mada_chat_prefs";
-    private static final String KEY_USERS = "users_json";
-    private static final String KEY_CURRENT_USER = "current_user_json";
-    private static final String KEY_MESSAGES_PREFIX = "messages_room_";
+    // ألوان الهوية البصرية المعتمدة لتطبيق Mada
+    public static final int COLOR_BG = Color.parseColor("#0E1318");
+    public static final int COLOR_SURFACE = Color.parseColor("#18212A");
+    public static final int COLOR_INPUT_BG = Color.parseColor("#131B23");
+    public static final int COLOR_BORDER = Color.parseColor("#2B3A4A");
+    public static final int COLOR_ACCENT = Color.parseColor("#38BDF8");
+    public static final int COLOR_TEXT_PRIMARY = Color.parseColor("#F1F5F9");
+    public static final int COLOR_TEXT_SECONDARY = Color.parseColor("#94A3B8");
+    public static final int COLOR_ON_ACCENT = Color.parseColor("#07131C");
+    public static final int COLOR_ERROR = Color.parseColor("#F87171");
+    public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
+    public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
+    public static final int COLOR_BUBBLE_OUT = Color.parseColor("#1D3B54");
 
-    private static final int TAB_CHATS = 0;
-    private static final int TAB_EXPLORE = 1;
+    // ألوان مميزة لحقول الغرف المفتوحة
+    private static final int COLOR_ROOM_LOCAL_BG = Color.parseColor("#132636");
+    private static final int COLOR_ROOM_LOCAL_BORDER = Color.parseColor("#2DD4BF");
+    private static final int COLOR_ROOM_IRAQ_BG = Color.parseColor("#1A233A");
+    private static final int COLOR_ROOM_IRAQ_BORDER = Color.parseColor("#38BDF8");
+    private static final int COLOR_ROOM_BAGHDAD_BG = Color.parseColor("#261C38");
+    private static final int COLOR_ROOM_BAGHDAD_BORDER = Color.parseColor("#A78BFA");
+
+    // إعدادات إرسال البريد المباشر عبر Gmail SMTP
+    private static final String SMTP_SENDER_EMAIL = "r5tr123300@gmail.com";
+    private static final String SMTP_APP_PASSWORD = "txcuvxlisuvbxnps";
+
+    // رابط قاعدة البيانات السحابية المشتركة بين كل الأجهزة (Firebase Realtime Database)
+    private static final String FIREBASE_DB_URL = "https://mada-317f4-default-rtdb.firebaseio.com";
+
+    // إعدادات الجلسة والأمان والوقت
+    private static final long RESEND_COOLDOWN_MS = 60_000L;
+    private static final long OTP_EXPIRY_MS = 10 * 60_000L;
+    private static final long BACK_EXIT_WINDOW_MS = 2_000L;
+    private static final long ONLINE_PRESENCE_TTL_MS = 35_000L;
+    private static final long SYNC_INTERVAL_MS = 3_500L;
+
+    // مفاتيح التخزين المحلي SharedPreferences
+    private static final String PREFS_NAME = "mada_account_prefs";
+    private static final String KEY_HAS_ACCOUNT = "has_account";
+    private static final String KEY_IS_LOGGED_IN = "is_logged_in";
+    private static final String KEY_FIRST_NAME = "first_name";
+    private static final String KEY_LAST_NAME = "last_name";
+    private static final String KEY_USERNAME = "username";
+    private static final String KEY_EMAIL = "email";
+    private static final String KEY_PASSWORD = "password";
+    private static final String KEY_GENDER = "gender";
+    private static final String KEY_AGE = "age";
+    private static final String KEY_AVATAR_B64 = "avatar_b64";
+    private static final String KEY_DEVICE_UID = "device_uid";
+    private static final String KEY_LOCAL_MESSAGES_PREFIX = "room_msgs_v2_";
+
+    // تبويبات الشريط السفلي
+    private static final int TAB_REELS = 0;
+    private static final int TAB_PURCHASES = 1;
     private static final int TAB_PROFILE = 2;
+    private static final int TAB_ROOMS = 3;
+    private static final int TAB_CHATS = 4;
 
-    private static final long BACK_EXIT_WINDOW_MS = 2000L;
+    private static final int PICK_IMAGE_REQUEST = 1001;
+
+    // معرفات داخلية للعناصر
+    private static final int ID_BOTTOM_BAR_SIGNUP = 9001;
+    private static final int ID_BOTTOM_BAR_LOGIN = 9002;
+    private static final int ID_BOTTOM_BAR_VERIFY = 9003;
 
     private SharedPreferences prefs;
     private FrameLayout screenContainer;
-    private FrameLayout mainTabContentContainer;
-    private ScrollView activeMessagesScrollView;
+    private ImageView avatarImageView;
+    private TextView avatarHintView;
+    private Bitmap selectedCircularBitmap;
+    private Bitmap cachedProfileAvatar;
+    private String selectedGender = "";
 
     private int activeMainTab = TAB_CHATS;
+    private FrameLayout mainTabContentContainer;
+    private LinearLayout bottomNavBar;
+
+    // الغرفة المفتوحة حالياً (null = قائمة الغرف المفتوحة)
     private String activeGlobalRoomTag = null;
+    private LinearLayout activeMessagesListView;
+    private ScrollView activeMessagesScrollView;
+    private TextView activeRoomOnlineCounterView;
+    private final Map<String, TextView> hubRoomCounterViews = new HashMap<String, TextView>();
+
+    // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
+    private String pendingFirstName = "";
+    private String pendingLastName = "";
+    private String pendingHandle = "";
+    private String pendingEmail = "";
+    private String pendingPassword = "";
+    private String pendingGender = "";
+    private int pendingAge = 0;
+    private Bitmap pendingAvatar = null;
+    private String generatedOtpCode = "";
+    private long otpGeneratedAtMillis = 0L;
+    private CountDownTimer resendTimer;
+
+    // للرجوع عبر زر الإيماءات / زر الرجوع في الهاتف (ضغطتان للخروج النهائي)
     private long lastBackPressedMillis = 0L;
 
-    private LinearLayout navChatsBtn;
-    private LinearLayout navExploreBtn;
-    private LinearLayout navProfileBtn;
-
-    private final String[][] DEFAULT_ROOMS = new String[][]{
-            {"general", "الغرفة العامة • الكل", "دردشة مفتوحة لجميع الأعضاء المتصلين الآن"},
-            {"najaf", "ديوانية النجف والأحبة", "سوالف، ترحيب، وأخبار أهلنا الطيبين"},
-            {"tech", "التقنية والبرمجة", "مناقشة التطبيقات، الألعاب، وتطوير الأندرويد"},
-            {"poetry", "الشعر الشعبي والأبوذية", "مساحة خاصة للأبوذية والدارمي والكلام الجميل"}
+    // مؤقت مزامنة الرسائل والمتصلين الحقيقيين أونلاين
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isLoggedInNow()) {
+                pingPresenceAndFetchCloudData();
+            }
+            syncHandler.postDelayed(this, SYNC_INTERVAL_MS);
+        }
     };
 
+    private static class ChatMessageItem {
+        final String id;
+        final String senderName;
+        final String senderHandle;
+        final String text;
+        final String timeText;
+        final long timestamp;
+
+        ChatMessageItem(String id, String senderName, String senderHandle, String text, String timeText, long timestamp) {
+            this.id = id;
+            this.senderName = senderName;
+            this.senderHandle = senderHandle;
+            this.text = text;
+            this.timeText = timeText;
+            this.timestamp = timestamp;
+        }
+    }
+
+    // ==================== دورة حياة النشاط ونظام الرجوع بأسلوب تليجرام ====================
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
 
         getWindow().setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
         );
 
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        ensureDeviceUid();
+
         screenContainer = new FrameLayout(this);
-        screenContainer.setLayoutParams(new FrameLayout.LayoutParams(
+        screenContainer.setBackgroundColor(COLOR_BG);
+        screenContainer.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
-        screenContainer.setBackgroundColor(Color.parseColor("#0B101B"));
+
         setContentView(screenContainer);
 
         if (isLoggedInNow()) {
-            showMainAppShell();
+            showMainAppShell(TAB_CHATS);
         } else {
             showWelcomeScreen();
         }
     }
 
-    private boolean isLoggedInNow() {
-        String userJson = prefs.getString(KEY_CURRENT_USER, null);
-        return !TextUtils.isEmpty(userJson);
-    }
-
-    private JSONObject getCurrentUser() {
-        try {
-            String raw = prefs.getString(KEY_CURRENT_USER, null);
-            if (!TextUtils.isEmpty(raw)) {
-                return new JSONObject(raw);
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    private void showWelcomeScreen() {
-        screenContainer.removeAllViews();
-        activeGlobalRoomTag = null;
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(dp(24), dp(36), dp(24), dp(36));
-
-        TextView badge = new TextView(this);
-        badge.setText("MADA CHAT");
-        badge.setTextColor(Color.parseColor("#38BDF8"));
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        badge.setTypeface(null, Typeface.BOLD);
-        badge.setPadding(dp(14), dp(6), dp(14), dp(6));
-        badge.setBackground(makeRoundedBg("#1E293B", "#38BDF8", 20, 1));
-        root.addView(badge);
-
-        TextView title = new TextView(this);
-        title.setText("أهلاً بك في مدى شات");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
-        title.setTypeface(null, Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.topMargin = dp(18);
-        root.addView(title, titleLp);
-
-        TextView sub = new TextView(this);
-        sub.setText("تواصل مباشر، غرف دردشة مفتوحة، وتجربة سريعة بتصميم عصري.");
-        sub.setTextColor(Color.parseColor("#94A3B8"));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        sub.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(10);
-        subLp.bottomMargin = dp(32);
-        root.addView(sub, subLp);
-
-        Button loginBtn = createPrimaryButton("تسجيل الدخول", "#2563EB");
-        loginBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showLoginScreen();
-            }
-        });
-        root.addView(loginBtn);
-
-        Button registerBtn = createPrimaryButton("إنشاء حساب جديد", "#1E293B");
-        registerBtn.setBackground(makeRoundedBg("#1E293B", "#334155", 14, 1));
-        LinearLayout.LayoutParams regLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        regLp.topMargin = dp(14);
-        registerBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showRegisterScreen();
-            }
-        });
-        root.addView(registerBtn, regLp);
-
-        scroll.addView(root);
-        screenContainer.addView(scroll);
-    }
-
-    private void showLoginScreen() {
-        screenContainer.removeAllViews();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(32), dp(24), dp(32));
-
-        TextView backBtn = new TextView(this);
-        backBtn.setText("← رجوع");
-        backBtn.setTextColor(Color.parseColor("#38BDF8"));
-        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        backBtn.setTypeface(null, Typeface.BOLD);
-        backBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showWelcomeScreen();
-            }
-        });
-        root.addView(backBtn);
-
-        TextView heading = new TextView(this);
-        heading.setText("تسجيل الدخول");
-        heading.setTextColor(Color.WHITE);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-        heading.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hLp.topMargin = dp(24);
-        hLp.bottomMargin = dp(20);
-        root.addView(heading, hLp);
-
-        final EditText usernameInput = createStyledInput("اسم المستخدم");
-        root.addView(usernameInput);
-
-        final EditText passwordInput = createStyledInput("كلمة المرور");
-        passwordInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout.LayoutParams passLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        passLp.topMargin = dp(14);
-        root.addView(passwordInput, passLp);
-
-        Button submitBtn = createPrimaryButton("دخول إلى الدردشة", "#2563EB");
-        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        subLp.topMargin = dp(24);
-        submitBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String username = usernameInput.getText().toString().trim();
-                String password = passwordInput.getText().toString().trim();
-                if (TextUtils.isEmpty(username) || TextUtils.isEmpty(password)) {
-                    Toast.makeText(MainActivity.this, "يرجى إدخال اسم المستخدم وكلمة المرور", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (attemptLogin(username, password)) {
-                    activeMainTab = TAB_CHATS;
-                    activeGlobalRoomTag = null;
-                    showMainAppShell();
-                } else {
-                    Toast.makeText(MainActivity.this, "بيانات الدخول غير صحيحة أو الحساب غير موجود", Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
-        root.addView(submitBtn, subLp);
-
-        scroll.addView(root);
-        screenContainer.addView(scroll);
-    }
-
-    private void showRegisterScreen() {
-        screenContainer.removeAllViews();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(32), dp(24), dp(32));
-
-        TextView backBtn = new TextView(this);
-        backBtn.setText("← رجوع");
-        backBtn.setTextColor(Color.parseColor("#38BDF8"));
-        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        backBtn.setTypeface(null, Typeface.BOLD);
-        backBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showWelcomeScreen();
-            }
-        });
-        root.addView(backBtn);
-
-        TextView heading = new TextView(this);
-        heading.setText("إنشاء حساب جديد");
-        heading.setTextColor(Color.WHITE);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-        heading.setTypeface(null, Typeface.BOLD);
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hLp.topMargin = dp(24);
-        hLp.bottomMargin = dp(20);
-        root.addView(heading, hLp);
-
-        final EditText displayNameInput = createStyledInput("الاسم الظاهر في الدردشة (مثلاً: سجاد)");
-        root.addView(displayNameInput);
-
-        final EditText usernameInput = createStyledInput("اسم المستخدم للدخول (بالإنجليزي)");
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        uLp.topMargin = dp(14);
-        root.addView(usernameInput, uLp);
-
-        final EditText passwordInput = createStyledInput("كلمة المرور");
-        passwordInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        pLp.topMargin = dp(14);
-        root.addView(passwordInput, pLp);
-
-        Button createBtn = createPrimaryButton("إنشاء الحساب والدخول", "#10B981");
-        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        cLp.topMargin = dp(24);
-        createBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String displayName = displayNameInput.getText().toString().trim();
-                String username = usernameInput.getText().toString().trim();
-                String password = passwordInput.getText().toString().trim();
-
-                if (TextUtils.isEmpty(displayName) || TextUtils.isEmpty(username) || TextUtils.isEmpty(password)) {
-                    Toast.makeText(MainActivity.this, "يرجى ملء جميع الحقول", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (registerUser(displayName, username, password)) {
-                    activeMainTab = TAB_CHATS;
-                    activeGlobalRoomTag = null;
-                    showMainAppShell();
-                } else {
-                    Toast.makeText(MainActivity.this, "اسم المستخدم مستخدم مسبقاً", Toast.LENGTH_SHORT).show();
-                }
-            }
-        });
-        root.addView(createBtn, cLp);
-
-        scroll.addView(root);
-        screenContainer.addView(scroll);
-    }
-
-    private boolean registerUser(String displayName, String username, String password) {
-        try {
-            JSONArray users = new JSONArray(prefs.getString(KEY_USERS, "[]"));
-            for (int i = 0; i < users.length(); i++) {
-                JSONObject u = users.getJSONObject(i);
-                if (username.equalsIgnoreCase(u.optString("username"))) {
-                    return false;
-                }
-            }
-            JSONObject newUser = new JSONObject();
-            newUser.put("displayName", displayName);
-            newUser.put("username", username);
-            newUser.put("password", password);
-            newUser.put("bio", "عضو نشط في مدى شات");
-            users.put(newUser);
-
-            prefs.edit()
-                    .putString(KEY_USERS, users.toString())
-                    .putString(KEY_CURRENT_USER, newUser.toString())
-                    .apply();
-            return true;
-        } catch (Exception e) {
-            return false;
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (isLoggedInNow()) {
+            syncHandler.removeCallbacks(syncRunnable);
+            syncHandler.post(syncRunnable);
         }
     }
 
-    private boolean attemptLogin(String username, String password) {
-        try {
-            JSONArray users = new JSONArray(prefs.getString(KEY_USERS, "[]"));
-            for (int i = 0; i < users.length(); i++) {
-                JSONObject u = users.getJSONObject(i);
-                if (username.equalsIgnoreCase(u.optString("username"))
-                        && password.equals(u.optString("password"))) {
-                    prefs.edit().putString(KEY_CURRENT_USER, u.toString()).apply();
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (isLoggedInNow()) {
+            syncHandler.removeCallbacks(syncRunnable);
+            syncHandler.post(syncRunnable);
         }
-        return false;
-    }
-
-    private void showMainAppShell() {
-        screenContainer.removeAllViews();
-
-        LinearLayout shell = new LinearLayout(this);
-        shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-        shell.setBackgroundColor(Color.parseColor("#0B101B"));
-
-        mainTabContentContainer = new FrameLayout(this);
-        LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        shell.addView(mainTabContentContainer, contentLp);
-
-        LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setBackgroundColor(Color.parseColor("#111827"));
-        bottomBar.setPadding(dp(8), dp(8), dp(8), dp(10));
-        bottomBar.setElevation(dp(8));
-
-        navChatsBtn = createNavTab("الدردشات", "💬", TAB_CHATS);
-        navExploreBtn = createNavTab("الغرف", "🌐", TAB_EXPLORE);
-        navProfileBtn = createNavTab("حسابي", "👤", TAB_PROFILE);
-
-        bottomBar.addView(navChatsBtn);
-        bottomBar.addView(navExploreBtn);
-        bottomBar.addView(navProfileBtn);
-
-        shell.addView(bottomBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        screenContainer.addView(shell);
-        switchMainTab(activeMainTab);
-    }
-
-    private LinearLayout createNavTab(String label, String icon, final int tabIndex) {
-        LinearLayout tab = new LinearLayout(this);
-        tab.setOrientation(LinearLayout.VERTICAL);
-        tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(6), dp(6), dp(6), dp(6));
-        tab.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView iconTv = new TextView(this);
-        iconTv.setText(icon);
-        iconTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        iconTv.setGravity(Gravity.CENTER);
-        tab.addView(iconTv);
-
-        TextView labelTv = new TextView(this);
-        labelTv.setText(label);
-        labelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        labelTv.setTypeface(null, Typeface.BOLD);
-        labelTv.setGravity(Gravity.CENTER);
-        tab.addView(labelTv);
-
-        tab.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                activeGlobalRoomTag = null;
-                switchMainTab(tabIndex);
-            }
-        });
-        return tab;
-    }
-
-    private void updateNavHighlight() {
-        styleNavTab(navChatsBtn, activeMainTab == TAB_CHATS);
-        styleNavTab(navExploreBtn, activeMainTab == TAB_EXPLORE);
-        styleNavTab(navProfileBtn, activeMainTab == TAB_PROFILE);
-    }
-
-    private void styleNavTab(LinearLayout tab, boolean selected) {
-        if (tab == null) return;
-        tab.setBackground(selected ? makeRoundedBg("#1E293B", "#38BDF8", 12, 1) : null);
-        if (tab.getChildCount() >= 2 && tab.getChildAt(1) instanceof TextView) {
-            ((TextView) tab.getChildAt(1)).setTextColor(selected ? Color.parseColor("#38BDF8") : Color.parseColor("#94A3B8"));
-        }
-    }
-
-    private void switchMainTab(int tab) {
-        activeMainTab = tab;
-        updateNavHighlight();
-        mainTabContentContainer.removeAllViews();
-        activeMessagesScrollView = null;
-
-        if (tab == TAB_CHATS) {
-            if (activeGlobalRoomTag != null) {
-                openChatRoomView(activeGlobalRoomTag, findRoomTitle(activeGlobalRoomTag));
-            } else {
-                renderRoomsListView("المحادثات والغرف المفتوحة");
-            }
-        } else if (tab == TAB_EXPLORE) {
-            renderRoomsListView("استكشاف القنوات العامة");
-        } else if (tab == TAB_PROFILE) {
-            renderProfileView();
-        }
-    }
-
-    private String findRoomTitle(String roomTag) {
-        for (String[] r : DEFAULT_ROOMS) {
-            if (r[0].equals(roomTag)) return r[1];
-        }
-        return "غرفة الدردشة";
-    }
-
-    private void renderRoomsListView(String headerText) {
-        LinearLayout container = new LinearLayout(this);
-        container.setOrientation(LinearLayout.VERTICAL);
-        container.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        LinearLayout topHeader = new LinearLayout(this);
-        topHeader.setOrientation(LinearLayout.VERTICAL);
-        topHeader.setBackgroundColor(Color.parseColor("#111827"));
-        topHeader.setPadding(dp(20), dp(18), dp(20), dp(16));
-
-        TextView title = new TextView(this);
-        title.setText(headerText);
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.setTypeface(null, Typeface.BOLD);
-        topHeader.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("اختر أي غرفة للانضمام وإرسال الرسائل فوراً");
-        subtitle.setTextColor(Color.parseColor("#94A3B8"));
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        topHeader.addView(subtitle);
-
-        container.addView(topHeader);
-
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(16), dp(16), dp(16), dp(24));
-
-        for (final String[] room : DEFAULT_ROOMS) {
-            LinearLayout card = new LinearLayout(this);
-            card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(makeRoundedBg("#162033", "#1E293B", 16, 1));
-            card.setPadding(dp(18), dp(16), dp(18), dp(16));
-            LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cLp.bottomMargin = dp(12);
-
-            TextView rTitle = new TextView(this);
-            rTitle.setText(room[1]);
-            rTitle.setTextColor(Color.WHITE);
-            rTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            rTitle.setTypeface(null, Typeface.BOLD);
-            card.addView(rTitle);
-
-            TextView rDesc = new TextView(this);
-            rDesc.setText(room[2]);
-            rDesc.setTextColor(Color.parseColor("#94A3B8"));
-            rDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dLp.topMargin = dp(4);
-            card.addView(rDesc, dLp);
-
-            card.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    activeMainTab = TAB_CHATS;
-                    activeGlobalRoomTag = room[0];
-                    updateNavHighlight();
-                    openChatRoomView(room[0], room[1]);
-                }
-            });
-
-            list.addView(card, cLp);
-        }
-
-        scroll.addView(list);
-        container.addView(scroll);
-        mainTabContentContainer.addView(container);
-    }
-
-    private void openChatRoomView(final String roomTag, String roomTitle) {
-        mainTabContentContainer.removeAllViews();
-
-        final FrameLayout roomRoot = new FrameLayout(this);
-        roomRoot.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        roomRoot.setBackgroundColor(Color.parseColor("#0B101B"));
-
-        LinearLayout mainColumn = new LinearLayout(this);
-        mainColumn.setOrientation(LinearLayout.VERTICAL);
-        mainColumn.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // شريط علوي للغرفة مع زر رجوع
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(Color.parseColor("#111827"));
-        header.setPadding(dp(14), dp(14), dp(16), dp(14));
-
-        TextView backBtn = new TextView(this);
-        backBtn.setText("←");
-        backBtn.setTextColor(Color.parseColor("#38BDF8"));
-        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        backBtn.setTypeface(null, Typeface.BOLD);
-        backBtn.setPadding(dp(8), dp(4), dp(12), dp(4));
-        backBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                activeGlobalRoomTag = null;
-                switchMainTab(TAB_CHATS);
-            }
-        });
-        header.addView(backBtn);
-
-        TextView titleTv = new TextView(this);
-        titleTv.setText(roomTitle);
-        titleTv.setTextColor(Color.WHITE);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        titleTv.setTypeface(null, Typeface.BOLD);
-        header.addView(titleTv);
-
-        mainColumn.addView(header);
-
-        // قائمة الرسائل
-        final ScrollView messagesScroll = new ScrollView(this);
-        activeMessagesScrollView = messagesScroll;
-        messagesScroll.setPadding(dp(14), dp(12), dp(14), dp(12));
-        messagesScroll.setClipToPadding(false);
-
-        final LinearLayout messagesList = new LinearLayout(this);
-        messagesList.setOrientation(LinearLayout.VERTICAL);
-        messagesScroll.addView(messagesList);
-
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        mainColumn.addView(messagesScroll, scrollLp);
-
-        // شريط كتابة الرسائل بأسلوب تليجرام
-        final LinearLayout composerBar = new LinearLayout(this);
-        composerBar.setTag("MADA_COMPOSER_BAR");
-        composerBar.setOrientation(LinearLayout.HORIZONTAL);
-        composerBar.setGravity(Gravity.CENTER_VERTICAL);
-        composerBar.setBackgroundColor(Color.parseColor("#111827"));
-        composerBar.setPadding(dp(10), dp(8), dp(10), dp(10));
-        composerBar.setElevation(dp(10));
-
-        final EditText messageInput = new EditText(this);
-        messageInput.setHint("اكتب رسالتك هنا...");
-        messageInput.setHintTextColor(Color.parseColor("#64748B"));
-        messageInput.setTextColor(Color.WHITE);
-        messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        messageInput.setBackground(makeRoundedBg("#1E293B", "#334155", 22, 1));
-        messageInput.setPadding(dp(16), dp(10), dp(16), dp(10));
-        messageInput.setMaxLines(4);
-
-        LinearLayout.LayoutParams inputLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        inputLp.rightMargin = dp(8);
-        composerBar.addView(messageInput, inputLp);
-
-        TextView sendBtn = new TextView(this);
-        sendBtn.setText("إرسال");
-        sendBtn.setTextColor(Color.WHITE);
-        sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        sendBtn.setTypeface(null, Typeface.BOLD);
-        sendBtn.setGravity(Gravity.CENTER);
-        sendBtn.setBackground(makeRoundedBg("#2563EB", "#3B82F6", 20, 1));
-        sendBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
-        composerBar.addView(sendBtn);
-
-        mainColumn.addView(composerBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        roomRoot.addView(mainColumn);
-        mainTabContentContainer.addView(roomRoot);
-
-        loadAndRenderMessages(roomTag, messagesList, messagesScroll);
-
-        sendBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String text = messageInput.getText().toString().trim();
-                if (TextUtils.isEmpty(text)) return;
-
-                JSONObject user = getCurrentUser();
-                String senderName = user != null ? user.optString("displayName", "مستخدم") : "مستخدم";
-                String senderUsername = user != null ? user.optString("username", "user") : "user";
-
-                saveRoomMessage(roomTag, senderName, senderUsername, text);
-                messageInput.setText("");
-                loadAndRenderMessages(roomTag, messagesList, messagesScroll);
-            }
-        });
-
-        bindTelegramKeyboardComposer(roomRoot, composerBar, messagesScroll);
-    }
-
-    private void saveRoomMessage(String roomTag, String senderName, String senderUsername, String text) {
-        try {
-            String key = KEY_MESSAGES_PREFIX + roomTag;
-            JSONArray arr = new JSONArray(prefs.getString(key, "[]"));
-            JSONObject msg = new JSONObject();
-            msg.put("senderName", senderName);
-            msg.put("senderUsername", senderUsername);
-            msg.put("text", text);
-            msg.put("time", new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date()));
-            arr.put(msg);
-            prefs.edit().putString(key, arr.toString()).apply();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void loadAndRenderMessages(String roomTag, LinearLayout messagesList, final ScrollView scroll) {
-        messagesList.removeAllViews();
-        JSONObject currentUser = getCurrentUser();
-        String myUsername = currentUser != null ? currentUser.optString("username", "") : "";
-
-        try {
-            String key = KEY_MESSAGES_PREFIX + roomTag;
-            JSONArray arr = new JSONArray(prefs.getString(key, "[]"));
-
-            if (arr.length() == 0) {
-                TextView emptyTv = new TextView(this);
-                emptyTv.setText("لا توجد رسائل بعد. ابدأ المحادثة الآن!");
-                emptyTv.setTextColor(Color.parseColor("#64748B"));
-                emptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-                emptyTv.setGravity(Gravity.CENTER);
-                emptyTv.setPadding(dp(16), dp(32), dp(16), dp(16));
-                messagesList.addView(emptyTv);
-                return;
-            }
-
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject msg = arr.getJSONObject(i);
-                String senderName = msg.optString("senderName", "مستخدم");
-                String senderUsername = msg.optString("senderUsername", "");
-                String text = msg.optString("text", "");
-                String time = msg.optString("time", "");
-
-                boolean isMine = !TextUtils.isEmpty(myUsername) && myUsername.equals(senderUsername);
-
-                LinearLayout wrapper = new LinearLayout(this);
-                wrapper.setOrientation(LinearLayout.VERTICAL);
-                wrapper.setGravity(isMine ? Gravity.END : Gravity.START);
-                LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                wLp.bottomMargin = dp(10);
-
-                LinearLayout bubble = new LinearLayout(this);
-                bubble.setOrientation(LinearLayout.VERTICAL);
-                bubble.setPadding(dp(14), dp(10), dp(14), dp(8));
-                bubble.setBackground(isMine
-                        ? makeRoundedBg("#1D4ED8", "#3B82F6", 16, 1)
-                        : makeRoundedBg("#1E293B", "#334155", 16, 1));
-
-                TextView nameTv = new TextView(this);
-                nameTv.setText(isMine ? "أنت (" + senderName + ")" : senderName);
-                nameTv.setTextColor(isMine ? Color.parseColor("#BAE6FD") : Color.parseColor("#38BDF8"));
-                nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-                nameTv.setTypeface(null, Typeface.BOLD);
-                bubble.addView(nameTv);
-
-                TextView bodyTv = new TextView(this);
-                bodyTv.setText(text);
-                bodyTv.setTextColor(Color.WHITE);
-                bodyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                bLp.topMargin = dp(3);
-                bubble.addView(bodyTv, bLp);
-
-                TextView timeTv = new TextView(this);
-                timeTv.setText(time);
-                timeTv.setTextColor(Color.parseColor("#CBD5E1"));
-                timeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-                timeTv.setGravity(Gravity.END);
-                LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                tLp.topMargin = dp(4);
-                bubble.addView(timeTv, tLp);
-
-                wrapper.addView(bubble, new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                messagesList.addView(wrapper, wLp);
-            }
-
-            scroll.post(new Runnable() {
+        if (mainTabContentContainer != null) {
+            mainTabContentContainer.post(new Runnable() {
                 @Override
                 public void run() {
-                    scroll.fullScroll(View.FOCUS_DOWN);
+                    attachTelegramComposerToActiveRoom();
                 }
             });
-        } catch (Exception ignored) {
         }
     }
 
-    private void renderProfileView() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(24), dp(20), dp(24));
-
-        JSONObject user = getCurrentUser();
-        String displayName = user != null ? user.optString("displayName", "مستخدم") : "مستخدم";
-        String username = user != null ? user.optString("username", "user") : "user";
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(makeRoundedBg("#162033", "#1E293B", 18, 1));
-        card.setPadding(dp(20), dp(20), dp(20), dp(20));
-
-        TextView nameTv = new TextView(this);
-        nameTv.setText(displayName);
-        nameTv.setTextColor(Color.WHITE);
-        nameTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        nameTv.setTypeface(null, Typeface.BOLD);
-        card.addView(nameTv);
-
-        TextView userTv = new TextView(this);
-        userTv.setText("@" + username);
-        userTv.setTextColor(Color.parseColor("#38BDF8"));
-        userTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        uLp.topMargin = dp(4);
-        card.addView(userTv, uLp);
-
-        root.addView(card);
-
-        Button logoutBtn = createPrimaryButton("تسجيل الخروج من الحساب", "#DC2626");
-        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        lLp.topMargin = dp(24);
-        logoutBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                prefs.edit().remove(KEY_CURRENT_USER).apply();
-                activeGlobalRoomTag = null;
-                showWelcomeScreen();
-            }
-        });
-        root.addView(logoutBtn, lLp);
-
-        scroll.addView(root);
-        mainTabContentContainer.addView(scroll);
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopResendTimer();
     }
 
-    private EditText createStyledInput(String hint) {
-        EditText input = new EditText(this);
-        input.setHint(hint);
-        input.setHintTextColor(Color.parseColor("#64748B"));
-        input.setTextColor(Color.WHITE);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        input.setBackground(makeRoundedBg("#162033", "#334155", 14, 1));
-        input.setPadding(dp(16), dp(14), dp(16), dp(14));
-        input.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-        return input;
+    @Override
+    protected void onStop() {
+        super.onStop();
+        syncHandler.removeCallbacks(syncRunnable);
     }
 
-    private Button createPrimaryButton(String text, String hexColor) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        btn.setTypeface(null, Typeface.BOLD);
-        btn.setAllCaps(false);
-        btn.setBackground(makeRoundedBg(hexColor, hexColor, 14, 0));
-        btn.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
-        return btn;
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopResendTimer();
+        syncHandler.removeCallbacksAndMessages(null);
     }
 
-    private GradientDrawable makeRoundedBg(String fillHex, String strokeHex, int radiusDp, int strokeDp) {
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.parseColor(fillHex));
-        gd.setCornerRadius(dp(radiusDp));
-        if (strokeDp > 0 && strokeHex != null) {
-            gd.setStroke(dp(strokeDp), Color.parseColor(strokeHex));
-        }
-        return gd;
-    }
-
-    private int dp(int value) {
-        return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private View madaLocateComposerBar(View root) {
-        if (root == null) return null;
-        if ("MADA_COMPOSER_BAR".equals(root.getTag())) {
-            return root;
-        }
-        if (root instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) root;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View found = madaLocateComposerBar(vg.getChildAt(i));
-                if (found != null) return found;
-            }
-        }
-        return null;
-    }
-
-    // ==================== نظام الرجوع والإيماءات + شريط الرسائل بأسلوب تليجرام ====================
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
@@ -882,6 +296,11 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        handleTelegramBackNavigation();
     }
 
     private void handleTelegramBackNavigation() {
@@ -919,6 +338,2503 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isLoggedInNow() {
+        return prefs != null && prefs.getBoolean(KEY_HAS_ACCOUNT, false) && prefs.getBoolean(KEY_IS_LOGGED_IN, false);
+    }
+
+    private void ensureDeviceUid() {
+        String uid = prefs.getString(KEY_DEVICE_UID, "");
+        if (TextUtils.isEmpty(uid)) {
+            uid = "dev_" + System.currentTimeMillis() + "_" + (1000 + new Random().nextInt(8999));
+            prefs.edit().putString(KEY_DEVICE_UID, uid).apply();
+        }
+    }
+
+    private String getCurrentDisplayName() {
+        String firstName = prefs.getString(KEY_FIRST_NAME, "").trim();
+        String lastName = prefs.getString(KEY_LAST_NAME, "").trim();
+        String full = (firstName + " " + lastName).trim();
+        if (!TextUtils.isEmpty(full)) return full;
+        return prefs.getString(KEY_USERNAME, "@mada_user");
+    }
+
+    private String getRoomKey(String roomTag) {
+        if ("#دردشه محليه".equals(roomTag)) return "local_chat";
+        if ("#العراق".equals(roomTag)) return "iraq";
+        if ("#بغداد".equals(roomTag)) return "baghdad";
+        if (TextUtils.isEmpty(roomTag)) return "general_room";
+        return roomTag.replaceAll("[^a-zA-Z0-9_]", "_");
+    }
+
+    private boolean isCloudConfigured() {
+        return !TextUtils.isEmpty(FIREBASE_DB_URL) && FIREBASE_DB_URL.startsWith("https://");
+    }
+
+    // ==================== الصفحة الأولى ====================
+    private void showWelcomeScreen() {
+        stopResendTimer();
+        screenContainer.removeAllViews();
+
+        RelativeLayout root = new RelativeLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(20), dp(36), dp(20), dp(54));
+
+        LinearLayout headerBox = new LinearLayout(this);
+        headerBox.setOrientation(LinearLayout.VERTICAL);
+        headerBox.setGravity(Gravity.CENTER);
+        headerBox.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(22), 2));
+        headerBox.setPadding(dp(28), dp(18), dp(28), dp(18));
+
+        RelativeLayout.LayoutParams headerParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        headerParams.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+        headerParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        headerParams.setMargins(0, dp(56), 0, 0);
+        headerBox.setLayoutParams(headerParams);
+
+        TextView appTitle = new TextView(this);
+        appTitle.setText("Mada");
+        appTitle.setTextColor(COLOR_ACCENT);
+        appTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 36f);
+        appTitle.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        appTitle.setLetterSpacing(0.06f);
+        appTitle.setGravity(Gravity.CENTER);
+
+        TextView subTitle = new TextView(this);
+        subTitle.setText("منصة مدى");
+        subTitle.setTextColor(COLOR_TEXT_SECONDARY);
+        subTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        subTitle.setGravity(Gravity.CENTER);
+
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        subParams.setMargins(0, dp(4), 0, 0);
+        subTitle.setLayoutParams(subParams);
+
+        headerBox.addView(appTitle);
+        headerBox.addView(subTitle);
+
+        LinearLayout bottomButtonsBox = new LinearLayout(this);
+        bottomButtonsBox.setOrientation(LinearLayout.VERTICAL);
+        bottomButtonsBox.setGravity(Gravity.CENTER);
+
+        RelativeLayout.LayoutParams bottomParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        bottomParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        bottomParams.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        bottomParams.setMargins(0, 0, 0, dp(8));
+        bottomButtonsBox.setLayoutParams(bottomParams);
+
+        Button createAccountBtn = createActionButton("انشاء حساب جديد", true);
+        LinearLayout.LayoutParams createParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        createAccountBtn.setLayoutParams(createParams);
+        createAccountBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSignUpScreen();
+            }
+        });
+
+        Button loginBtn = createActionButton("تسجيل دخول", false);
+        LinearLayout.LayoutParams loginParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        loginParams.setMargins(0, dp(12), 0, 0);
+        loginBtn.setLayoutParams(loginParams);
+        loginBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLoginScreen();
+            }
+        });
+
+        bottomButtonsBox.addView(createAccountBtn);
+        bottomButtonsBox.addView(loginBtn);
+
+        root.addView(headerBox);
+        root.addView(bottomButtonsBox);
+        screenContainer.addView(root);
+    }
+
+    // ==================== صفحة إنشاء حساب جديد ====================
+    private void showSignUpScreen() {
+        stopResendTimer();
+        screenContainer.removeAllViews();
+        selectedGender = "";
+
+        RelativeLayout root = new RelativeLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+
+        RelativeLayout.LayoutParams scrollParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.MATCH_PARENT
+        );
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_SIGNUP);
+        scrollView.setLayoutParams(scrollParams);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(20), dp(36), dp(20), dp(20));
+
+        TextView pageTitle = new TextView(this);
+        pageTitle.setText("انشاء حساب جديد");
+        pageTitle.setTextColor(COLOR_TEXT_PRIMARY);
+        pageTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        pageTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pageTitle.setGravity(Gravity.CENTER);
+        content.addView(pageTitle);
+
+        TextView pageSubtitle = new TextView(this);
+        pageSubtitle.setText("أدخل بياناتك بدقة لإعداد حسابك في Mada");
+        pageSubtitle.setTextColor(COLOR_TEXT_SECONDARY);
+        pageSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        pageSubtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subTitleParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        subTitleParams.setMargins(0, dp(4), 0, dp(20));
+        pageSubtitle.setLayoutParams(subTitleParams);
+        content.addView(pageSubtitle);
+
+        FrameLayout avatarWrapper = new FrameLayout(this);
+        LinearLayout.LayoutParams avatarWrapperParams = new LinearLayout.LayoutParams(dp(118), dp(118));
+        avatarWrapperParams.gravity = Gravity.CENTER_HORIZONTAL;
+        avatarWrapper.setLayoutParams(avatarWrapperParams);
+        avatarWrapper.setBackground(createCircleDrawable(
+                COLOR_SURFACE,
+                selectedCircularBitmap != null ? COLOR_ACCENT : COLOR_BORDER,
+                3
+        ));
+        avatarWrapper.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        avatarImageView = new ImageView(this);
+        avatarImageView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        avatarImageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (selectedCircularBitmap != null) {
+            avatarImageView.setImageBitmap(selectedCircularBitmap);
+        }
+
+        avatarHintView = new TextView(this);
+        avatarHintView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        avatarHintView.setGravity(Gravity.CENTER);
+        avatarHintView.setText("اختيار\nصورة");
+        avatarHintView.setTextColor(COLOR_ACCENT);
+        avatarHintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        avatarHintView.setTypeface(Typeface.DEFAULT_BOLD);
+        avatarHintView.setVisibility(selectedCircularBitmap == null ? View.VISIBLE : View.GONE);
+
+        avatarWrapper.addView(avatarImageView);
+        avatarWrapper.addView(avatarHintView);
+
+        View.OnClickListener pickAvatarListener = new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openImagePicker();
+            }
+        };
+        avatarWrapper.setOnClickListener(pickAvatarListener);
+        content.addView(avatarWrapper);
+
+        TextView photoActionText = new TextView(this);
+        photoActionText.setText(selectedCircularBitmap == null ? "اضغط لاختيار صورة شخصية دائرية" : "تغيير الصورة الشخصية");
+        photoActionText.setTextColor(COLOR_TEXT_SECONDARY);
+        photoActionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        photoActionText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams photoTextParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        photoTextParams.setMargins(0, dp(8), 0, dp(22));
+        photoActionText.setLayoutParams(photoTextParams);
+        photoActionText.setOnClickListener(pickAvatarListener);
+        content.addView(photoActionText);
+
+        LinearLayout formCard = new LinearLayout(this);
+        formCard.setOrientation(LinearLayout.VERTICAL);
+        formCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        formCard.setPadding(dp(16), dp(18), dp(16), dp(18));
+
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setOrientation(LinearLayout.HORIZONTAL);
+        nameRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+
+        LinearLayout firstNameBox = createLabeledInputBlock("الاسم الأول", "مثال: سجاد", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
+        LinearLayout.LayoutParams firstParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        firstParams.setMarginEnd(dp(8));
+        firstNameBox.setLayoutParams(firstParams);
+        final EditText firstNameInput = (EditText) firstNameBox.getTag();
+
+        LinearLayout lastNameBox = createLabeledInputBlock("الاسم الثاني", "اللقب أو الأب", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, false);
+        LinearLayout.LayoutParams lastParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lastParams.setMarginStart(dp(8));
+        lastNameBox.setLayoutParams(lastParams);
+        final EditText lastNameInput = (EditText) lastNameBox.getTag();
+
+        nameRow.addView(firstNameBox);
+        nameRow.addView(lastNameBox);
+        formCard.addView(nameRow);
+
+        LinearLayout usernameBox = createLabeledInputBlock("اسم المستخدم (المعرّف)", "مثال: mada_user", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false);
+        addTopMargin(usernameBox, 14);
+        final EditText usernameInput = (EditText) usernameBox.getTag();
+        usernameInput.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(25),
+                new InputFilter() {
+                    @Override
+                    public CharSequence filter(CharSequence source, int start, int end, Spanned dest, int dstart, int dend) {
+                        StringBuilder filtered = new StringBuilder();
+                        for (int i = start; i < end; i++) {
+                            char c = source.charAt(i);
+                            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '@') {
+                                filtered.append(Character.toLowerCase(c));
+                            }
+                        }
+                        return filtered.toString();
+                    }
+                }
+        });
+
+        final TextView usernamePreview = new TextView(this);
+        usernamePreview.setText("المعرّف سيظهر كـ: @...");
+        usernamePreview.setTextColor(COLOR_TEXT_SECONDARY);
+        usernamePreview.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        previewParams.setMargins(dp(4), dp(5), 0, 0);
+        usernamePreview.setLayoutParams(previewParams);
+
+        usernameInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                String clean = s.toString().replace("@", "").trim();
+                if (clean.isEmpty()) {
+                    usernamePreview.setText("المعرّف سيظهر كـ: @...");
+                    usernamePreview.setTextColor(COLOR_TEXT_SECONDARY);
+                } else if (clean.length() < 4) {
+                    usernamePreview.setText("المعرّف: @" + clean + " (يفضل 4 أحرف أو أكثر)");
+                    usernamePreview.setTextColor(COLOR_ERROR);
+                } else {
+                    usernamePreview.setText("المعرّف جاهز: @" + clean);
+                    usernamePreview.setTextColor(COLOR_ACCENT);
+                }
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
+
+        formCard.addView(usernameBox);
+        formCard.addView(usernamePreview);
+
+        LinearLayout emailBox = createLabeledInputBlock("البريد الإلكتروني (Gmail)", "name@gmail.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false);
+        addTopMargin(emailBox, 14);
+        final EditText emailInput = (EditText) emailBox.getTag();
+        formCard.addView(emailBox);
+
+        LinearLayout passwordBox = createLabeledInputBlock("كلمة المرور", "6 أحرف أو أكثر", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
+        addTopMargin(passwordBox, 14);
+        final EditText passwordInput = (EditText) passwordBox.getTag();
+        formCard.addView(passwordBox);
+
+        LinearLayout confirmPasswordBox = createLabeledInputBlock("تأكيد كلمة المرور", "أعد كتابة كلمة المرور", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, true);
+        addTopMargin(confirmPasswordBox, 14);
+        final EditText confirmPasswordInput = (EditText) confirmPasswordBox.getTag();
+        formCard.addView(confirmPasswordBox);
+
+        TextView genderLabel = new TextView(this);
+        genderLabel.setText("الجنس");
+        genderLabel.setTextColor(COLOR_TEXT_PRIMARY);
+        genderLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        genderLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams genderLabelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        genderLabelParams.setMargins(0, dp(16), 0, dp(8));
+        genderLabel.setLayoutParams(genderLabelParams);
+        formCard.addView(genderLabel);
+
+        LinearLayout genderRow = new LinearLayout(this);
+        genderRow.setOrientation(LinearLayout.HORIZONTAL);
+        genderRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(46)
+        ));
+
+        final TextView maleOption = createSelectableChip("ذكر");
+        LinearLayout.LayoutParams maleParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        maleParams.setMarginEnd(dp(8));
+        maleOption.setLayoutParams(maleParams);
+
+        final TextView femaleOption = createSelectableChip("أنثى");
+        LinearLayout.LayoutParams femaleParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        femaleParams.setMarginStart(dp(8));
+        femaleOption.setLayoutParams(femaleParams);
+
+        maleOption.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectedGender = "ذكر";
+                styleChip(maleOption, true);
+                styleChip(femaleOption, false);
+            }
+        });
+
+        femaleOption.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selectedGender = "أنثى";
+                styleChip(femaleOption, true);
+                styleChip(maleOption, false);
+            }
+        });
+
+        genderRow.addView(maleOption);
+        genderRow.addView(femaleOption);
+        formCard.addView(genderRow);
+
+        LinearLayout ageBox = createLabeledInputBlock("العمر", "مثال: 21", InputType.TYPE_CLASS_NUMBER, false);
+        addTopMargin(ageBox, 14);
+        final EditText ageInput = (EditText) ageBox.getTag();
+        ageInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});
+        formCard.addView(ageBox);
+
+        content.addView(formCard);
+
+        Button confirmBtn = createActionButton("تأكيد وإرسال رمز التحقق", true);
+        LinearLayout.LayoutParams confirmParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        confirmParams.setMargins(0, dp(22), 0, dp(10));
+        confirmBtn.setLayoutParams(confirmParams);
+        content.addView(confirmBtn);
+
+        scrollView.addView(content);
+
+        RelativeLayout bottomBar = new RelativeLayout(this);
+        bottomBar.setId(ID_BOTTOM_BAR_SIGNUP);
+        bottomBar.setBackgroundColor(COLOR_BG);
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
+
+        RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        bottomBarParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        bottomBar.setLayoutParams(bottomBarParams);
+
+        Button backBtn = createActionButton("رجوع", false);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
+        backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        backParams.addRule(RelativeLayout.CENTER_VERTICAL);
+        backBtn.setLayoutParams(backParams);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showWelcomeScreen();
+            }
+        });
+
+        bottomBar.addView(backBtn);
+
+        confirmBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String firstName = firstNameInput.getText().toString().trim();
+                String lastName = lastNameInput.getText().toString().trim();
+                String rawUsername = usernameInput.getText().toString().replace("@", "").trim();
+                String email = emailInput.getText().toString().trim().toLowerCase(Locale.US);
+                String password = passwordInput.getText().toString();
+                String confirmPassword = confirmPasswordInput.getText().toString();
+                String ageStr = ageInput.getText().toString().trim();
+
+                if (firstName.isEmpty()) {
+                    firstNameInput.setError("اكتب الاسم الأول");
+                    firstNameInput.requestFocus();
+                    return;
+                }
+                if (lastName.isEmpty()) {
+                    lastNameInput.setError("اكتب الاسم الثاني");
+                    lastNameInput.requestFocus();
+                    return;
+                }
+                if (rawUsername.length() < 4) {
+                    usernameInput.setError("اسم المستخدم يجب أن يكون 4 أحرف على الأقل");
+                    usernameInput.requestFocus();
+                    return;
+                }
+                if (!isValidGmail(email)) {
+                    emailInput.setError("أدخل بريد Gmail صحيحاً ينتهي بـ @gmail.com");
+                    emailInput.requestFocus();
+                    return;
+                }
+                if (password.length() < 6) {
+                    passwordInput.setError("كلمة المرور يجب أن تكون 6 أحرف أو أكثر");
+                    passwordInput.requestFocus();
+                    return;
+                }
+                if (!password.equals(confirmPassword)) {
+                    confirmPasswordInput.setError("كلمتا المرور غير متطابقتين");
+                    confirmPasswordInput.requestFocus();
+                    return;
+                }
+                if (selectedGender.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "يرجى تحديد الجنس (ذكر أو أنثى)", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (ageStr.isEmpty()) {
+                    ageInput.setError("أدخل العمر");
+                    ageInput.requestFocus();
+                    return;
+                }
+
+                int age;
+                try {
+                    age = Integer.parseInt(ageStr);
+                } catch (NumberFormatException e) {
+                    ageInput.setError("عمر غير صالح");
+                    ageInput.requestFocus();
+                    return;
+                }
+
+                if (age < 13 || age > 120) {
+                    ageInput.setError("العمر يجب أن يكون بين 13 و 120");
+                    ageInput.requestFocus();
+                    return;
+                }
+
+                pendingFirstName = firstName;
+                pendingLastName = lastName;
+                pendingHandle = "@" + rawUsername.toLowerCase(Locale.US);
+                pendingEmail = email;
+                pendingPassword = password;
+                pendingGender = selectedGender;
+                pendingAge = age;
+                pendingAvatar = selectedCircularBitmap;
+
+                showEmailVerificationScreen(true);
+            }
+        });
+
+        root.addView(bottomBar);
+        root.addView(scrollView);
+        screenContainer.addView(root);
+    }
+
+    // ==================== شاشة التحقق من البريد الإلكتروني عبر Gmail SMTP ====================
+    private void showEmailVerificationScreen(boolean sendImmediately) {
+        screenContainer.removeAllViews();
+
+        RelativeLayout root = new RelativeLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+
+        RelativeLayout.LayoutParams scrollParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.MATCH_PARENT
+        );
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_VERIFY);
+        scrollView.setLayoutParams(scrollParams);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(20), dp(42), dp(20), dp(20));
+
+        TextView title = new TextView(this);
+        title.setText("التحقق من البريد الإلكتروني");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        content.addView(title);
+
+        TextView emailBadge = new TextView(this);
+        emailBadge.setText(pendingEmail);
+        emailBadge.setTextColor(COLOR_ACCENT);
+        emailBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        emailBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        emailBadge.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams emailBadgeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        emailBadgeParams.setMargins(0, dp(6), 0, dp(18));
+        emailBadge.setLayoutParams(emailBadgeParams);
+        content.addView(emailBadge);
+
+        LinearLayout inboxCard = new LinearLayout(this);
+        inboxCard.setOrientation(LinearLayout.VERTICAL);
+        inboxCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_ACCENT, dp(18), 2));
+        inboxCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        TextView msgHeader = new TextView(this);
+        msgHeader.setText("إرسال رمز التحقق إلى بريدك في Gmail");
+        msgHeader.setTextColor(COLOR_ACCENT);
+        msgHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        msgHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        inboxCard.addView(msgHeader);
+
+        final TextView msgBody = new TextView(this);
+        msgBody.setText("سيتم إرسال رمز التحقق إلى (" + pendingEmail + ") في Gmail. افتح بريدك وأدخل الرمز المكون من 6 أرقام بالأسفل.");
+        msgBody.setTextColor(COLOR_TEXT_PRIMARY);
+        msgBody.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bodyParams.setMargins(0, dp(8), 0, dp(12));
+        msgBody.setLayoutParams(bodyParams);
+        inboxCard.addView(msgBody);
+
+        final Button resendCodeBtn = createActionButton("إعادة إرسال", false);
+        resendCodeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        resendCodeBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(42)
+        ));
+        inboxCard.addView(resendCodeBtn);
+
+        content.addView(inboxCard);
+
+        LinearLayout verifyCard = new LinearLayout(this);
+        verifyCard.setOrientation(LinearLayout.VERTICAL);
+        verifyCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        verifyCard.setPadding(dp(16), dp(18), dp(16), dp(18));
+        addTopMargin(verifyCard, 18);
+
+        LinearLayout codeBox = createLabeledInputBlock(
+                "رمز التحقق (6 أرقام)",
+                "أدخل الرمز الذي وصلك في Gmail",
+                InputType.TYPE_CLASS_NUMBER,
+                false
+        );
+        final EditText codeInput = (EditText) codeBox.getTag();
+        codeInput.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        verifyCard.addView(codeBox);
+
+        final Button verifyBtn = createActionButton("تحقق", true);
+        LinearLayout.LayoutParams verifyBtnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        verifyBtnParams.setMargins(0, dp(18), 0, 0);
+        verifyBtn.setLayoutParams(verifyBtnParams);
+        verifyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String enteredCode = codeInput.getText().toString().trim();
+                if (enteredCode.length() < 6) {
+                    codeInput.setError("أدخل رمز التحقق المكون من 6 أرقام");
+                    codeInput.requestFocus();
+                    return;
+                }
+                if (TextUtils.isEmpty(generatedOtpCode)) {
+                    codeInput.setError("اطلب إرسال رمز التحقق أولاً");
+                    codeInput.requestFocus();
+                    return;
+                }
+                if (System.currentTimeMillis() - otpGeneratedAtMillis > OTP_EXPIRY_MS) {
+                    codeInput.setError("انتهت صلاحية الرمز، اضغط إعادة إرسال");
+                    codeInput.requestFocus();
+                    return;
+                }
+                if (!enteredCode.equals(generatedOtpCode)) {
+                    codeInput.setError("رمز التحقق غير صحيح، راجع رسالة Gmail");
+                    codeInput.requestFocus();
+                    return;
+                }
+
+                stopResendTimer();
+                saveAccountAndEnterApp(
+                        pendingFirstName,
+                        pendingLastName,
+                        pendingHandle,
+                        pendingEmail,
+                        pendingPassword,
+                        pendingGender,
+                        pendingAge,
+                        pendingAvatar
+                );
+            }
+        });
+        verifyCard.addView(verifyBtn);
+
+        content.addView(verifyCard);
+
+        scrollView.addView(content);
+
+        RelativeLayout bottomBar = new RelativeLayout(this);
+        bottomBar.setId(ID_BOTTOM_BAR_VERIFY);
+        bottomBar.setBackgroundColor(COLOR_BG);
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
+
+        RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        bottomBarParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        bottomBar.setLayoutParams(bottomBarParams);
+
+        Button backBtn = createActionButton("رجوع", false);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
+        backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        backParams.addRule(RelativeLayout.CENTER_VERTICAL);
+        backBtn.setLayoutParams(backParams);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSignUpScreen();
+            }
+        });
+
+        bottomBar.addView(backBtn);
+
+        root.addView(bottomBar);
+        root.addView(scrollView);
+        screenContainer.addView(root);
+
+        resendCodeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendOtpViaGmailSmtp(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
+            }
+        });
+
+        if (sendImmediately) {
+            sendOtpViaGmailSmtp(pendingEmail, msgBody, resendCodeBtn, verifyBtn);
+        }
+    }
+
+    private boolean isValidGmail(String email) {
+        if (TextUtils.isEmpty(email)) return false;
+        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) return false;
+        return email.endsWith("@gmail.com");
+    }
+
+    private String generateSixDigitCode() {
+        Random random = new Random();
+        int num = 100000 + random.nextInt(900000);
+        return String.format(Locale.US, "%06d", num);
+    }
+
+    private void sendOtpViaGmailSmtp(
+            final String targetEmail,
+            final TextView statusView,
+            final Button resendBtn,
+            final Button verifyBtn
+    ) {
+        generatedOtpCode = generateSixDigitCode();
+        otpGeneratedAtMillis = System.currentTimeMillis();
+
+        stopResendTimer();
+        resendBtn.setEnabled(false);
+        verifyBtn.setEnabled(false);
+        statusView.setText("جاري إرسال رمز التحقق إلى " + targetEmail + " عبر Gmail...");
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String errorMessage = null;
+                try {
+                    Properties props = new Properties();
+                    props.put("mail.smtp.host", "smtp.gmail.com");
+                    props.put("mail.smtp.socketFactory.port", "465");
+                    props.put("mail.smtp.socketFactory.class", "javax.net.ssl.SSLSocketFactory");
+                    props.put("mail.smtp.auth", "true");
+                    props.put("mail.smtp.port", "465");
+
+                    Session session = Session.getInstance(props, new Authenticator() {
+                        @Override
+                        protected PasswordAuthentication getPasswordAuthentication() {
+                            return new PasswordAuthentication(SMTP_SENDER_EMAIL, SMTP_APP_PASSWORD);
+                        }
+                    });
+
+                    MimeMessage message = new MimeMessage(session);
+                    message.setFrom(new InternetAddress(SMTP_SENDER_EMAIL, "Mada", "UTF-8"));
+                    message.setRecipients(Message.RecipientType.TO, InternetAddress.parse(targetEmail));
+                    message.setSubject("رمز التحقق الخاص بحسابك في Mada", "UTF-8");
+                    message.setSentDate(new Date());
+                    message.setText(
+                            "مرحباً بك في منصة Mada\n\n"
+                                    + "رمز التحقق الخاص بك هو: " + generatedOtpCode + "\n"
+                                    + "صالح لمدة 10 دقائق.\n\n"
+                                    + "إذا لم تطلب هذا الرمز فتجاهل الرسالة.",
+                            "UTF-8"
+                    );
+
+                    Transport.send(message);
+                } catch (Exception e) {
+                    errorMessage = e.getMessage();
+                }
+
+                final String finalError = errorMessage;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        verifyBtn.setEnabled(true);
+
+                        if (finalError == null) {
+                            statusView.setText("تم إرسال رمز التحقق إلى " + targetEmail + " في Gmail. تفقد صندوق الوارد أو Spam وأدخل الرمز هنا.");
+                            Toast.makeText(MainActivity.this, "تم إرسال الرمز إلى Gmail بنجاح", Toast.LENGTH_LONG).show();
+                            startResendTimer(resendBtn);
+                        } else {
+                            resendBtn.setEnabled(true);
+                            resendBtn.setText("إعادة إرسال");
+                            statusView.setText("تعذر الإرسال: " + finalError);
+                            Toast.makeText(MainActivity.this, "فشل الإرسال: " + finalError, Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void startResendTimer(final Button resendBtn) {
+        stopResendTimer();
+        resendBtn.setEnabled(false);
+
+        resendTimer = new CountDownTimer(RESEND_COOLDOWN_MS, 1000L) {
+            @Override
+            public void onTick(long millisUntilFinished) {
+                long seconds = millisUntilFinished / 1000L;
+                resendBtn.setText("إعادة إرسال (" + seconds + "ث)");
+            }
+
+            @Override
+            public void onFinish() {
+                resendBtn.setEnabled(true);
+                resendBtn.setText("إعادة إرسال");
+            }
+        }.start();
+    }
+
+    private void stopResendTimer() {
+        if (resendTimer != null) {
+            resendTimer.cancel();
+            resendTimer = null;
+        }
+    }
+
+    private void saveAccountAndEnterApp(
+            String firstName,
+            String lastName,
+            String handle,
+            String email,
+            String password,
+            String gender,
+            int age,
+            Bitmap avatar
+    ) {
+        String avatarBase64 = "";
+        if (avatar != null) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            avatar.compress(Bitmap.CompressFormat.PNG, 85, baos);
+            avatarBase64 = Base64.encodeToString(baos.toByteArray(), Base64.DEFAULT);
+            cachedProfileAvatar = createCircularBitmap(avatar);
+        } else {
+            cachedProfileAvatar = null;
+        }
+
+        prefs.edit()
+                .putBoolean(KEY_HAS_ACCOUNT, true)
+                .putBoolean(KEY_IS_LOGGED_IN, true)
+                .putString(KEY_FIRST_NAME, firstName)
+                .putString(KEY_LAST_NAME, lastName)
+                .putString(KEY_USERNAME, handle)
+                .putString(KEY_EMAIL, email)
+                .putString(KEY_PASSWORD, password)
+                .putString(KEY_GENDER, gender)
+                .putInt(KEY_AGE, age)
+                .putString(KEY_AVATAR_B64, avatarBase64)
+                .apply();
+
+        uploadAccountToCloud(firstName, lastName, handle, email, password, gender, age, avatarBase64);
+
+        Toast.makeText(this, "تم التحقق من البريد وتفعيل حسابك في Mada", Toast.LENGTH_SHORT).show();
+        showMainAppShell(TAB_CHATS);
+    }
+
+    private void uploadAccountToCloud(
+            final String firstName,
+            final String lastName,
+            final String handle,
+            final String email,
+            final String password,
+            final String gender,
+            final int age,
+            final String avatarBase64
+    ) {
+        if (!isCloudConfigured()) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String safeKey = encodeFirebaseKey(email);
+                    JSONObject obj = new JSONObject();
+                    obj.put("firstName", firstName);
+                    obj.put("lastName", lastName);
+                    obj.put("username", handle);
+                    obj.put("email", email);
+                    obj.put("password", password);
+                    obj.put("gender", gender);
+                    obj.put("age", age);
+                    obj.put("avatarB64", avatarBase64);
+                    httpPutJson(FIREBASE_DB_URL + "/users/" + safeKey + ".json", obj.toString());
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    // ==================== صفحة تسجيل الدخول (يدعم استرجاع الحساب حتى بعد إعادة التثبيت) ====================
+    private void showLoginScreen() {
+        stopResendTimer();
+        screenContainer.removeAllViews();
+
+        RelativeLayout root = new RelativeLayout(this);
+        root.setBackgroundColor(COLOR_BG);
+
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setVerticalScrollBarEnabled(false);
+
+        RelativeLayout.LayoutParams scrollParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.MATCH_PARENT
+        );
+        scrollParams.addRule(RelativeLayout.ABOVE, ID_BOTTOM_BAR_LOGIN);
+        scrollView.setLayoutParams(scrollParams);
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(20), dp(54), dp(20), dp(20));
+
+        TextView brandBadge = new TextView(this);
+        brandBadge.setText("Mada");
+        brandBadge.setTextColor(COLOR_ACCENT);
+        brandBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f);
+        brandBadge.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+        brandBadge.setGravity(Gravity.CENTER);
+        content.addView(brandBadge);
+
+        TextView title = new TextView(this);
+        title.setText("تسجيل دخول");
+        title.setTextColor(COLOR_TEXT_PRIMARY);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        titleParams.setMargins(0, dp(8), 0, dp(4));
+        title.setLayoutParams(titleParams);
+        content.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("أدخل بريدك الإلكتروني وكلمة المرور للوصول إلى حسابك");
+        subtitle.setTextColor(COLOR_TEXT_SECONDARY);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        subParams.setMargins(0, 0, 0, dp(24));
+        subtitle.setLayoutParams(subParams);
+        content.addView(subtitle);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        card.setPadding(dp(16), dp(20), dp(16), dp(20));
+
+        LinearLayout emailBox = createLabeledInputBlock(
+                "البريد الإلكتروني",
+                "name@example.com",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                false
+        );
+        final EditText emailInput = (EditText) emailBox.getTag();
+        String prefillEmail = prefs.getString(KEY_EMAIL, "");
+        if (!TextUtils.isEmpty(prefillEmail)) {
+            emailInput.setText(prefillEmail);
+        }
+        card.addView(emailBox);
+
+        LinearLayout passwordBox = createLabeledInputBlock(
+                "كلمة المرور",
+                "أدخل كلمة المرور",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                true
+        );
+        addTopMargin(passwordBox, 16);
+        final EditText passwordInput = (EditText) passwordBox.getTag();
+        card.addView(passwordBox);
+
+        TextView forgotPasswordBtn = new TextView(this);
+        forgotPasswordBtn.setText("هل نسيت كلمة المرور؟");
+        forgotPasswordBtn.setTextColor(COLOR_ACCENT);
+        forgotPasswordBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        forgotPasswordBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams forgotParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        forgotParams.setMargins(dp(4), dp(14), 0, 0);
+        forgotPasswordBtn.setLayoutParams(forgotParams);
+        forgotPasswordBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showForgotPasswordDialog(emailInput.getText().toString().trim());
+            }
+        });
+        card.addView(forgotPasswordBtn);
+
+        content.addView(card);
+
+        final Button submitLoginBtn = createActionButton("تسجيل", true);
+        LinearLayout.LayoutParams loginBtnParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(52)
+        );
+        loginBtnParams.setMargins(0, dp(24), 0, dp(10));
+        submitLoginBtn.setLayoutParams(loginBtnParams);
+        submitLoginBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String enteredEmail = emailInput.getText().toString().trim().toLowerCase(Locale.ROOT);
+                final String enteredPassword = passwordInput.getText().toString();
+
+                if (enteredEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(enteredEmail).matches()) {
+                    emailInput.setError("أدخل بريد إلكتروني صحيح");
+                    emailInput.requestFocus();
+                    return;
+                }
+                if (enteredPassword.isEmpty()) {
+                    passwordInput.setError("أدخل كلمة المرور");
+                    passwordInput.requestFocus();
+                    return;
+                }
+
+                boolean hasLocalAccount = prefs.getBoolean(KEY_HAS_ACCOUNT, false);
+                String savedEmail = prefs.getString(KEY_EMAIL, "").toLowerCase(Locale.ROOT);
+                String savedPassword = prefs.getString(KEY_PASSWORD, "");
+
+                if (hasLocalAccount && enteredEmail.equals(savedEmail) && enteredPassword.equals(savedPassword)) {
+                    prefs.edit().putBoolean(KEY_IS_LOGGED_IN, true).apply();
+                    Toast.makeText(MainActivity.this, "تم تسجيل الدخول بنجاح", Toast.LENGTH_SHORT).show();
+                    showMainAppShell(TAB_CHATS);
+                    return;
+                }
+
+                if (isCloudConfigured()) {
+                    submitLoginBtn.setEnabled(false);
+                    submitLoginBtn.setText("جاري التحقق من الحساب...");
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                String safeKey = encodeFirebaseKey(enteredEmail);
+                                String rawJson = httpGet(FIREBASE_DB_URL + "/users/" + safeKey + ".json");
+                                if (rawJson != null && !rawJson.equals("null") && rawJson.trim().startsWith("{")) {
+                                    JSONObject userObj = new JSONObject(rawJson);
+                                    String cloudPass = userObj.optString("password", "");
+                                    if (enteredPassword.equals(cloudPass)) {
+                                        final String fName = userObj.optString("firstName", "");
+                                        final String lName = userObj.optString("lastName", "");
+                                        final String handle = userObj.optString("username", "@mada_user");
+                                        final String gender = userObj.optString("gender", "");
+                                        final int age = userObj.optInt("age", 0);
+                                        final String avatarB64 = userObj.optString("avatarB64", "");
+
+                                        runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                submitLoginBtn.setEnabled(true);
+                                                submitLoginBtn.setText("تسجيل");
+                                                Bitmap rawAv = decodeBase64Bitmap(avatarB64);
+                                                cachedProfileAvatar = rawAv != null ? createCircularBitmap(rawAv) : null;
+                                                prefs.edit()
+                                                        .putBoolean(KEY_HAS_ACCOUNT, true)
+                                                        .putBoolean(KEY_IS_LOGGED_IN, true)
+                                                        .putString(KEY_FIRST_NAME, fName)
+                                                        .putString(KEY_LAST_NAME, lName)
+                                                        .putString(KEY_USERNAME, handle)
+                                                        .putString(KEY_EMAIL, enteredEmail)
+                                                        .putString(KEY_PASSWORD, enteredPassword)
+                                                        .putString(KEY_GENDER, gender)
+                                                        .putInt(KEY_AGE, age)
+                                                        .putString(KEY_AVATAR_B64, avatarB64)
+                                                        .apply();
+                                                Toast.makeText(MainActivity.this, "تم استرجاع حسابك وتسجيل الدخول", Toast.LENGTH_SHORT).show();
+                                                showMainAppShell(TAB_CHATS);
+                                            }
+                                        });
+                                        return;
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            }
+
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    submitLoginBtn.setEnabled(true);
+                                    submitLoginBtn.setText("تسجيل");
+                                    passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
+                                    passwordInput.requestFocus();
+                                }
+                            });
+                        }
+                    }).start();
+                } else {
+                    passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
+                    passwordInput.requestFocus();
+                }
+            }
+        });
+        content.addView(submitLoginBtn);
+
+        scrollView.addView(content);
+
+        RelativeLayout bottomBar = new RelativeLayout(this);
+        bottomBar.setId(ID_BOTTOM_BAR_LOGIN);
+        bottomBar.setBackgroundColor(COLOR_BG);
+        bottomBar.setPadding(dp(20), dp(8), dp(20), dp(52));
+
+        RelativeLayout.LayoutParams bottomBarParams = new RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.MATCH_PARENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT
+        );
+        bottomBarParams.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        bottomBar.setLayoutParams(bottomBarParams);
+
+        Button backBtn = createActionButton("رجوع", false);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
+        backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        backParams.addRule(RelativeLayout.CENTER_VERTICAL);
+        backBtn.setLayoutParams(backParams);
+        backBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showWelcomeScreen();
+            }
+        });
+
+        bottomBar.addView(backBtn);
+
+        root.addView(bottomBar);
+        root.addView(scrollView);
+        screenContainer.addView(root);
+    }
+
+    private void showForgotPasswordDialog(String prefilledEmail) {
+        Context dialogContext = this;
+        LinearLayout dialogBox = new LinearLayout(dialogContext);
+        dialogBox.setOrientation(LinearLayout.VERTICAL);
+        dialogBox.setPadding(dp(20), dp(14), dp(20), dp(6));
+
+        final EditText emailField = new EditText(dialogContext);
+        emailField.setHint("البريد الإلكتروني المسجل");
+        emailField.setText(prefilledEmail);
+        emailField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        emailField.setTextColor(COLOR_TEXT_PRIMARY);
+        emailField.setHintTextColor(COLOR_TEXT_SECONDARY);
+        emailField.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 2));
+        emailField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        dialogBox.addView(emailField);
+
+        final EditText newPassField = new EditText(dialogContext);
+        newPassField.setHint("كلمة المرور الجديدة (6 أحرف أو أكثر)");
+        newPassField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        newPassField.setTextColor(COLOR_TEXT_PRIMARY);
+        newPassField.setHintTextColor(COLOR_TEXT_SECONDARY);
+        newPassField.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 2));
+        newPassField.setPadding(dp(12), dp(10), dp(12), dp(10));
+        addTopMargin(newPassField, 12);
+        dialogBox.addView(newPassField);
+
+        new AlertDialog.Builder(dialogContext)
+                .setTitle("استعادة كلمة المرور")
+                .setView(dialogBox)
+                .setPositiveButton("تحديث", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        final String mail = emailField.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        final String newPass = newPassField.getText().toString();
+                        String savedMail = prefs.getString(KEY_EMAIL, "").toLowerCase(Locale.ROOT);
+
+                        if (newPass.length() < 6) {
+                            Toast.makeText(MainActivity.this, "كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أكثر", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+
+                        if (!TextUtils.isEmpty(savedMail) && mail.equals(savedMail)) {
+                            prefs.edit().putString(KEY_PASSWORD, newPass).apply();
+                        }
+
+                        if (isCloudConfigured() && !TextUtils.isEmpty(mail)) {
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        String safeKey = encodeFirebaseKey(mail);
+                                        String rawJson = httpGet(FIREBASE_DB_URL + "/users/" + safeKey + ".json");
+                                        if (rawJson != null && rawJson.trim().startsWith("{")) {
+                                            JSONObject obj = new JSONObject(rawJson);
+                                            obj.put("password", newPass);
+                                            httpPutJson(FIREBASE_DB_URL + "/users/" + safeKey + ".json", obj.toString());
+                                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                            }).start();
+                        }
+
+                        Toast.makeText(MainActivity.this, "تم تحديث كلمة المرور بنجاح", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("إلغاء", null)
+                .show();
+    }
+
+    // ==================== الهيكل الرئيسي للتطبيق مع شريط التنقل السفلي ====================
+    private void showMainAppShell(int initialTab) {
+        stopResendTimer();
+        screenContainer.removeAllViews();
+
+        if (cachedProfileAvatar == null) {
+            Bitmap savedRaw = decodeBase64Bitmap(prefs.getString(KEY_AVATAR_B64, ""));
+            if (savedRaw != null) {
+                cachedProfileAvatar = createCircularBitmap(savedRaw);
+            }
+        }
+
+        LinearLayout shellRoot = new LinearLayout(this);
+        shellRoot.setOrientation(LinearLayout.VERTICAL);
+        shellRoot.setBackgroundColor(COLOR_BG);
+        shellRoot.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        mainTabContentContainer = new FrameLayout(this);
+        mainTabContentContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+        mainTabContentContainer.setBackgroundColor(COLOR_BG);
+
+        bottomNavBar = buildTelegramStyleBottomBar();
+        LinearLayout.LayoutParams navParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        bottomNavBar.setLayoutParams(navParams);
+
+        shellRoot.addView(mainTabContentContainer);
+        shellRoot.addView(bottomNavBar);
+        screenContainer.addView(shellRoot);
+
+        switchMainTab(initialTab);
+
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.post(syncRunnable);
+    }
+
+    private LinearLayout buildTelegramStyleBottomBar() {
+        LinearLayout barWrapper = new LinearLayout(this);
+        barWrapper.setOrientation(LinearLayout.VERTICAL);
+        barWrapper.setBackgroundColor(COLOR_SURFACE);
+        barWrapper.setPadding(dp(8), dp(6), dp(8), dp(46));
+
+        View topDivider = new View(this);
+        topDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        topDivider.setBackgroundColor(COLOR_BORDER);
+        barWrapper.addView(topDivider);
+
+        LinearLayout itemsRow = new LinearLayout(this);
+        itemsRow.setOrientation(LinearLayout.HORIZONTAL);
+        itemsRow.setGravity(Gravity.CENTER_VERTICAL);
+        itemsRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(62)
+        ));
+        itemsRow.setPadding(0, dp(4), 0, 0);
+
+        itemsRow.addView(createBottomTabItem(TAB_REELS, "الريلز", "▶", false));
+        itemsRow.addView(createBottomTabItem(TAB_PURCHASES, "المشتريات", "🛍", false));
+        itemsRow.addView(createBottomTabItem(TAB_PROFILE, "البروفايل", "👤", true));
+        itemsRow.addView(createBottomTabItem(TAB_ROOMS, "الرومات", "🎙", false));
+        itemsRow.addView(createBottomTabItem(TAB_CHATS, "الدردشة", "💬", false));
+
+        barWrapper.addView(itemsRow);
+        return barWrapper;
+    }
+
+    private LinearLayout createBottomTabItem(final int tabIndex, String label, String symbol, final boolean isCenterProfile) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER);
+        item.setTag(tabIndex);
+
+        LinearLayout.LayoutParams itemParams = new LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                isCenterProfile ? 1.25f : 1f
+        );
+        item.setLayoutParams(itemParams);
+
+        TextView iconBadge = new TextView(this);
+        iconBadge.setTag("icon");
+        iconBadge.setGravity(Gravity.CENTER);
+        iconBadge.setText(symbol);
+        iconBadge.setTypeface(Typeface.DEFAULT_BOLD);
+
+        if (isCenterProfile) {
+            iconBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(42), dp(34)));
+            iconBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        } else {
+            iconBadge.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(28)));
+            iconBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        }
+
+        TextView labelView = new TextView(this);
+        labelView.setTag("label");
+        labelView.setGravity(Gravity.CENTER);
+        labelView.setText(label);
+        labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, isCenterProfile ? 11f : 10.5f);
+        labelView.setTypeface(Typeface.DEFAULT_BOLD);
+        labelView.setSingleLine(true);
+
+        LinearLayout.LayoutParams lblParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lblParams.setMargins(0, dp(2), 0, 0);
+        labelView.setLayoutParams(lblParams);
+
+        item.addView(iconBadge);
+        item.addView(labelView);
+
+        item.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchMainTab(tabIndex);
+            }
+        });
+
+        return item;
+    }
+
+    private void refreshBottomBarSelection(int selectedTab) {
+        if (bottomNavBar == null || bottomNavBar.getChildCount() < 2) return;
+        LinearLayout itemsRow = (LinearLayout) bottomNavBar.getChildAt(1);
+        for (int i = 0; i < itemsRow.getChildCount(); i++) {
+            View child = itemsRow.getChildAt(i);
+            if (!(child instanceof LinearLayout)) continue;
+            LinearLayout tabItem = (LinearLayout) child;
+            int tabId = (Integer) tabItem.getTag();
+            boolean active = (tabId == selectedTab);
+            boolean isCenterProfile = (tabId == TAB_PROFILE);
+
+            TextView iconBadge = tabItem.findViewWithTag("icon");
+            TextView labelView = tabItem.findViewWithTag("label");
+
+            if (isCenterProfile) {
+                if (active) {
+                    iconBadge.setBackground(createCardDrawable(COLOR_ACCENT, COLOR_TEXT_PRIMARY, dp(12), 2));
+                    iconBadge.setTextColor(COLOR_ON_ACCENT);
+                    labelView.setTextColor(COLOR_ACCENT);
+                } else {
+                    iconBadge.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_ACCENT, dp(12), 2));
+                    iconBadge.setTextColor(COLOR_ACCENT);
+                    labelView.setTextColor(COLOR_TEXT_PRIMARY);
+                }
+            } else {
+                if (active) {
+                    iconBadge.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_ACCENT, dp(10), 1));
+                    iconBadge.setTextColor(COLOR_ACCENT);
+                    labelView.setTextColor(COLOR_ACCENT);
+                } else {
+                    iconBadge.setBackgroundColor(Color.TRANSPARENT);
+                    iconBadge.setTextColor(COLOR_TEXT_SECONDARY);
+                    labelView.setTextColor(COLOR_TEXT_SECONDARY);
+                }
+            }
+        }
+    }
+
+    private void switchMainTab(int tab) {
+        activeMainTab = tab;
+        refreshBottomBarSelection(tab);
+
+        if (mainTabContentContainer == null) return;
+        mainTabContentContainer.removeAllViews();
+        activeMessagesListView = null;
+        activeMessagesScrollView = null;
+        activeRoomOnlineCounterView = null;
+
+        switch (tab) {
+            case TAB_REELS:
+                mainTabContentContainer.addView(buildReelsTabView());
+                break;
+            case TAB_PURCHASES:
+                mainTabContentContainer.addView(buildPurchasesEmptyTabView());
+                break;
+            case TAB_PROFILE:
+                mainTabContentContainer.addView(buildProfileTabView());
+                break;
+            case TAB_ROOMS:
+                mainTabContentContainer.addView(buildRoomsTabView());
+                break;
+            case TAB_CHATS:
+            default:
+                if (activeGlobalRoomTag != null) {
+                    mainTabContentContainer.addView(buildGlobalRoomConversationView(activeGlobalRoomTag));
+                } else {
+                    mainTabContentContainer.addView(buildChatsRoomsHubView());
+                }
+                break;
+        }
+    }
+
+    // ==================== صفحة غرف الدردشة المفتوحة ====================
+    private View buildChatsRoomsHubView() {
+        hubRoomCounterViews.clear();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(16), dp(36), dp(16), dp(22));
+
+        TextView sectionLabel = new TextView(this);
+        sectionLabel.setText("غرف الدردشة المفتوحة");
+        sectionLabel.setTextColor(COLOR_TEXT_PRIMARY);
+        sectionLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        sectionLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams secParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        secParams.setMargins(dp(4), 0, 0, dp(14));
+        sectionLabel.setLayoutParams(secParams);
+        root.addView(sectionLabel);
+
+        root.addView(createFeaturedGlobalRoomCard(
+                "#دردشه محليه",
+                "غرفة الدردشة المحلية المباشرة",
+                "مباشر",
+                COLOR_ROOM_LOCAL_BG,
+                COLOR_ROOM_LOCAL_BORDER,
+                Color.parseColor("#2DD4BF")
+        ));
+
+        LinearLayout iraqCard = createFeaturedGlobalRoomCard(
+                "#العراق",
+                "غرفة الدردشة المفتوحة للعراق",
+                "مفتوحة",
+                COLOR_ROOM_IRAQ_BG,
+                COLOR_ROOM_IRAQ_BORDER,
+                COLOR_ACCENT
+        );
+        addTopMargin(iraqCard, 12);
+        root.addView(iraqCard);
+
+        LinearLayout baghdadCard = createFeaturedGlobalRoomCard(
+                "#بغداد",
+                "غرفة الدردشة المفتوحة لبغداد",
+                "مفتوحة",
+                COLOR_ROOM_BAGHDAD_BG,
+                COLOR_ROOM_BAGHDAD_BORDER,
+                Color.parseColor("#C4B5FD")
+        );
+        addTopMargin(baghdadCard, 12);
+        root.addView(baghdadCard);
+
+        scroll.addView(root);
+        return scroll;
+    }
+
+    private LinearLayout createFeaturedGlobalRoomCard(
+            final String hashtagTitle,
+            String description,
+            String tagBadgeText,
+            int bgColor,
+            int borderColor,
+            int accentColor
+    ) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(createCardDrawable(bgColor, borderColor, dp(20), 2));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView hashtagView = new TextView(this);
+        hashtagView.setText(hashtagTitle);
+        hashtagView.setTextColor(COLOR_TEXT_PRIMARY);
+        hashtagView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
+        hashtagView.setTypeface(Typeface.DEFAULT_BOLD);
+        hashtagView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView statusPill = new TextView(this);
+        statusPill.setText("● " + tagBadgeText);
+        statusPill.setTextColor(accentColor);
+        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        statusPill.setTypeface(Typeface.DEFAULT_BOLD);
+        statusPill.setBackground(createCardDrawable(COLOR_INPUT_BG, borderColor, dp(12), 1));
+        statusPill.setPadding(dp(10), dp(4), dp(10), dp(4));
+
+        topRow.addView(hashtagView);
+        topRow.addView(statusPill);
+        card.addView(topRow);
+
+        TextView descView = new TextView(this);
+        descView.setText(description);
+        descView.setTextColor(COLOR_TEXT_SECONDARY);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        addTopMargin(descView, 7);
+        card.addView(descView);
+
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        bottomRow.setGravity(Gravity.CENTER_VERTICAL);
+        addTopMargin(bottomRow, 14);
+
+        TextView onlineCounter = new TextView(this);
+        onlineCounter.setText("👥 1 متصل");
+        onlineCounter.setTextColor(COLOR_SUCCESS);
+        onlineCounter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        onlineCounter.setTypeface(Typeface.DEFAULT_BOLD);
+        onlineCounter.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
+        onlineCounter.setPadding(dp(10), dp(6), dp(10), dp(6));
+        hubRoomCounterViews.put(hashtagTitle, onlineCounter);
+
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1f));
+
+        TextView enterBtn = new TextView(this);
+        enterBtn.setText("دخول الدردشة ←");
+        enterBtn.setTextColor(COLOR_ON_ACCENT);
+        enterBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        enterBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        enterBtn.setBackground(createCardDrawable(accentColor, accentColor, dp(12), 0));
+        enterBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+
+        bottomRow.addView(onlineCounter);
+        bottomRow.addView(spacer);
+        bottomRow.addView(enterBtn);
+        card.addView(bottomRow);
+
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                activeGlobalRoomTag = hashtagTitle;
+                switchMainTab(TAB_CHATS);
+            }
+        });
+
+        return card;
+    }
+
+    // ==================== شاشة المحادثة داخل الغرفة ====================
+    private View buildGlobalRoomConversationView(final String roomTag) {
+        final String currentSenderName = getCurrentDisplayName();
+        final String currentSenderHandle = prefs.getString(KEY_USERNAME, "@mada_user");
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(COLOR_BG);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(COLOR_SURFACE);
+        topBar.setPadding(dp(12), dp(34), dp(12), dp(12));
+
+        TextView backToRoomsBtn = new TextView(this);
+        backToRoomsBtn.setText("→ الغرف");
+        backToRoomsBtn.setTextColor(COLOR_ACCENT);
+        backToRoomsBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        backToRoomsBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backToRoomsBtn.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
+        backToRoomsBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        backToRoomsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                activeGlobalRoomTag = null;
+                switchMainTab(TAB_CHATS);
+            }
+        });
+
+        LinearLayout roomMeta = new LinearLayout(this);
+        roomMeta.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        metaParams.setMarginStart(dp(10));
+        metaParams.setMarginEnd(dp(8));
+        roomMeta.setLayoutParams(metaParams);
+
+        TextView roomTitleView = new TextView(this);
+        roomTitleView.setText(roomTag);
+        roomTitleView.setTextColor(COLOR_TEXT_PRIMARY);
+        roomTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        roomTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        roomTitleView.setSingleLine(true);
+
+        activeRoomOnlineCounterView = new TextView(this);
+        activeRoomOnlineCounterView.setText("● 1 متصل الآن");
+        activeRoomOnlineCounterView.setTextColor(COLOR_SUCCESS);
+        activeRoomOnlineCounterView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        activeRoomOnlineCounterView.setSingleLine(true);
+
+        roomMeta.addView(roomTitleView);
+        roomMeta.addView(activeRoomOnlineCounterView);
+
+        topBar.addView(backToRoomsBtn);
+        topBar.addView(roomMeta);
+        root.addView(topBar);
+
+        View headerDivider = new View(this);
+        headerDivider.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        headerDivider.setBackgroundColor(COLOR_BORDER);
+        root.addView(headerDivider);
+
+        // منطقة الرسائل: تأخذ وزن 1 وتنكمش تلقائياً عند فتح الكيبورد
+        activeMessagesScrollView = new ScrollView(this);
+        activeMessagesScrollView.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+        ));
+        activeMessagesScrollView.setPadding(dp(12), dp(12), dp(12), dp(12));
+        activeMessagesScrollView.setFillViewport(true);
+
+        activeMessagesListView = new LinearLayout(this);
+        activeMessagesListView.setOrientation(LinearLayout.VERTICAL);
+        activeMessagesScrollView.addView(activeMessagesListView);
+
+        renderRoomMessages(roomTag, loadLocalRoomMessages(roomTag), currentSenderHandle);
+        root.addView(activeMessagesScrollView);
+
+        // شريط الكتابة السفلي: يبقى مرئياً فوق الكيبورد دائماً بأسلوب تليجرام
+        LinearLayout composerBar = new LinearLayout(this);
+        composerBar.setTag("MADA_COMPOSER_BAR");
+        composerBar.setOrientation(LinearLayout.HORIZONTAL);
+        composerBar.setGravity(Gravity.BOTTOM);
+        composerBar.setBackgroundColor(COLOR_SURFACE);
+        composerBar.setPadding(dp(10), dp(8), dp(10), dp(10));
+
+        final EditText messageInput = new EditText(this);
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        inputParams.setMarginEnd(dp(8));
+        messageInput.setLayoutParams(inputParams);
+        messageInput.setMinHeight(dp(44));
+        messageInput.setMaxLines(4);
+        messageInput.setHint("اكتب رسالتك...");
+        messageInput.setHintTextColor(COLOR_TEXT_SECONDARY);
+        messageInput.setTextColor(COLOR_TEXT_PRIMARY);
+        messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        messageInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        messageInput.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(18), 2));
+        messageInput.setPadding(dp(14), dp(10), dp(14), dp(10));
+
+        messageInput.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean hasFocus) {
+                if (hasFocus && activeMessagesScrollView != null) {
+                    activeMessagesScrollView.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (activeMessagesScrollView != null) {
+                                activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
+                            }
+                        }
+                    }, 220);
+                }
+            }
+        });
+
+        Button sendBtn = createActionButton("إرسال", true);
+        sendBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        sendBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(74), dp(44)));
+        sendBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String text = messageInput.getText().toString().trim();
+                if (text.isEmpty()) return;
+
+                long nowMs = System.currentTimeMillis();
+                String nowTime = new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date(nowMs));
+                String msgId = "msg_" + nowMs + "_" + (100 + new Random().nextInt(899));
+
+                ChatMessageItem item = new ChatMessageItem(
+                        msgId,
+                        currentSenderName,
+                        currentSenderHandle,
+                        text,
+                        nowTime,
+                        nowMs
+                );
+
+                appendMessageToLocalStore(roomTag, item);
+                messageInput.setText("");
+
+                List<ChatMessageItem> currentList = loadLocalRoomMessages(roomTag);
+                renderRoomMessages(roomTag, currentList, currentSenderHandle);
+
+                if (isCloudConfigured()) {
+                    pushMessageToCloud(roomTag, item);
+                }
+            }
+        });
+
+        composerBar.addView(messageInput);
+        composerBar.addView(sendBtn);
+        root.addView(composerBar);
+
+        bindTelegramKeyboardComposer(root, composerBar, activeMessagesScrollView);
+        pingPresenceAndFetchCloudData();
+        return root;
+    }
+
+    private void renderRoomMessages(String roomTag, List<ChatMessageItem> messages, String currentSenderHandle) {
+        if (activeMessagesListView == null) return;
+        activeMessagesListView.removeAllViews();
+
+        if (messages == null || messages.isEmpty()) {
+            TextView emptyHint = new TextView(this);
+            emptyHint.setText("لا توجد رسائل بعد في " + roomTag + " — ابدأ أول رسالة");
+            emptyHint.setTextColor(COLOR_TEXT_SECONDARY);
+            emptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            emptyHint.setGravity(Gravity.CENTER);
+            emptyHint.setPadding(dp(16), dp(40), dp(16), dp(20));
+            activeMessagesListView.addView(emptyHint);
+            return;
+        }
+
+        for (ChatMessageItem item : messages) {
+            boolean isOutgoing = !TextUtils.isEmpty(currentSenderHandle) && currentSenderHandle.equals(item.senderHandle);
+            activeMessagesListView.addView(createTelegramStyleBubble(item.senderName, item.text, item.timeText, isOutgoing));
+        }
+
+        if (activeMessagesScrollView != null) {
+            activeMessagesScrollView.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (activeMessagesScrollView != null) {
+                        activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
+                    }
+                }
+            });
+        }
+    }
+
+    private LinearLayout createTelegramStyleBubble(String senderName, String messageText, String timeText, boolean isOutgoing) {
+        LinearLayout bubbleCard = new LinearLayout(this);
+        bubbleCard.setOrientation(LinearLayout.VERTICAL);
+        bubbleCard.setMinimumWidth(dp(110));
+        bubbleCard.setPadding(dp(13), dp(9), dp(13), dp(8));
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        params.setMargins(0, 0, 0, dp(8));
+
+        if (isOutgoing) {
+            params.gravity = Gravity.END;
+            bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_OUT, COLOR_ACCENT, dp(16), 1));
+        } else {
+            params.gravity = Gravity.START;
+            bubbleCard.setBackground(createCardDrawable(COLOR_BUBBLE_IN, COLOR_BORDER, dp(16), 1));
+        }
+        bubbleCard.setLayoutParams(params);
+
+        if (!isOutgoing) {
+            TextView senderView = new TextView(this);
+            senderView.setText(senderName);
+            senderView.setTextColor(COLOR_ACCENT);
+            senderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            senderView.setTypeface(Typeface.DEFAULT_BOLD);
+            bubbleCard.addView(senderView);
+        }
+
+        LinearLayout bodyAndTimeRow = new LinearLayout(this);
+        bodyAndTimeRow.setOrientation(LinearLayout.HORIZONTAL);
+        bodyAndTimeRow.setGravity(Gravity.BOTTOM);
+        if (!isOutgoing) {
+            addTopMargin(bodyAndTimeRow, 2);
+        }
+
+        TextView msgView = new TextView(this);
+        msgView.setText(messageText);
+        msgView.setTextColor(COLOR_TEXT_PRIMARY);
+        msgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        msgView.setMaxWidth(dp(220));
+
+        TextView metaView = new TextView(this);
+        metaView.setText(isOutgoing ? (timeText + " ✓✓") : timeText);
+        metaView.setTextColor(isOutgoing ? COLOR_ACCENT : COLOR_TEXT_SECONDARY);
+        metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        metaView.setSingleLine(true);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        metaParams.setMarginStart(dp(10));
+        metaView.setLayoutParams(metaParams);
+
+        bodyAndTimeRow.addView(msgView);
+        bodyAndTimeRow.addView(metaView);
+        bubbleCard.addView(bodyAndTimeRow);
+
+        return bubbleCard;
+    }
+
+    // ==================== التخزين المحلي والمزامنة السحابية الحقيقية ====================
+    private List<ChatMessageItem> loadLocalRoomMessages(String roomTag) {
+        List<ChatMessageItem> list = new ArrayList<ChatMessageItem>();
+        String raw = prefs.getString(KEY_LOCAL_MESSAGES_PREFIX + getRoomKey(roomTag), "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new ChatMessageItem(
+                        o.optString("id", ""),
+                        o.optString("senderName", ""),
+                        o.optString("senderHandle", ""),
+                        o.optString("text", ""),
+                        o.optString("timeText", ""),
+                        o.optLong("timestamp", 0L)
+                ));
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private void saveLocalRoomMessages(String roomTag, List<ChatMessageItem> list) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (ChatMessageItem item : list) {
+                JSONObject o = new JSONObject();
+                o.put("id", item.id);
+                o.put("senderName", item.senderName);
+                o.put("senderHandle", item.senderHandle);
+                o.put("text", item.text);
+                o.put("timeText", item.timeText);
+                o.put("timestamp", item.timestamp);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        prefs.edit().putString(KEY_LOCAL_MESSAGES_PREFIX + getRoomKey(roomTag), arr.toString()).apply();
+    }
+
+    private void appendMessageToLocalStore(String roomTag, ChatMessageItem newItem) {
+        List<ChatMessageItem> existing = loadLocalRoomMessages(roomTag);
+        for (ChatMessageItem item : existing) {
+            if (!TextUtils.isEmpty(item.id) && item.id.equals(newItem.id)) {
+                return;
+            }
+        }
+        existing.add(newItem);
+        saveLocalRoomMessages(roomTag, existing);
+    }
+
+    private void pushMessageToCloud(final String roomTag, final ChatMessageItem item) {
+        if (!isCloudConfigured()) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String roomKey = getRoomKey(roomTag);
+                    JSONObject obj = new JSONObject();
+                    obj.put("id", item.id);
+                    obj.put("senderName", item.senderName);
+                    obj.put("senderHandle", item.senderHandle);
+                    obj.put("text", item.text);
+                    obj.put("timeText", item.timeText);
+                    obj.put("timestamp", item.timestamp);
+                    httpPutJson(FIREBASE_DB_URL + "/rooms/" + roomKey + "/messages/" + item.id + ".json", obj.toString());
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    private void pingPresenceAndFetchCloudData() {
+        final String devUid = prefs.getString(KEY_DEVICE_UID, "dev_unknown");
+        final String currentHandle = prefs.getString(KEY_USERNAME, "@mada_user");
+        final String currentRoomKey = activeGlobalRoomTag != null ? getRoomKey(activeGlobalRoomTag) : "hub";
+        final String currentRoomTag = activeGlobalRoomTag;
+
+        if (!isCloudConfigured()) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    updateOnlineCountersUI(1, 1, 1);
+                }
+            });
+            return;
+        }
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    long now = System.currentTimeMillis();
+                    JSONObject presenceObj = new JSONObject();
+                    presenceObj.put("handle", currentHandle);
+                    presenceObj.put("room", currentRoomKey);
+                    presenceObj.put("lastSeen", now);
+                    httpPutJson(FIREBASE_DB_URL + "/presence/" + devUid + ".json", presenceObj.toString());
+
+                    String presenceRaw = httpGet(FIREBASE_DB_URL + "/presence.json");
+                    int localCount = 0;
+                    int iraqCount = 0;
+                    int baghdadCount = 0;
+                    Set<String> activeDevices = new HashSet<String>();
+
+                    if (presenceRaw != null && !presenceRaw.equals("null") && presenceRaw.trim().startsWith("{")) {
+                        JSONObject allPres = new JSONObject(presenceRaw);
+                        JSONArray keys = allPres.names();
+                        if (keys != null) {
+                            for (int i = 0; i < keys.length(); i++) {
+                                String k = keys.getString(i);
+                                JSONObject p = allPres.optJSONObject(k);
+                                if (p != null) {
+                                    long seen = p.optLong("lastSeen", 0L);
+                                    if (now - seen <= ONLINE_PRESENCE_TTL_MS) {
+                                        activeDevices.add(k);
+                                        String r = p.optString("room", "");
+                                        if ("local_chat".equals(r)) localCount++;
+                                        if ("iraq".equals(r)) iraqCount++;
+                                        if ("baghdad".equals(r)) baghdadCount++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    final int finalLocal = Math.max(localCount, activeDevices.size() > 0 ? 1 : 0);
+                    final int finalIraq = Math.max(iraqCount, activeDevices.size() > 0 ? 1 : 0);
+                    final int finalBaghdad = Math.max(baghdadCount, activeDevices.size() > 0 ? 1 : 0);
+
+                    List<ChatMessageItem> mergedMessages = null;
+                    if (currentRoomTag != null) {
+                        String msgsRaw = httpGet(FIREBASE_DB_URL + "/rooms/" + currentRoomKey + "/messages.json");
+                        List<ChatMessageItem> localList = loadLocalRoomMessages(currentRoomTag);
+                        Map<String, ChatMessageItem> byId = new HashMap<String, ChatMessageItem>();
+                        for (ChatMessageItem m : localList) {
+                            byId.put(m.id, m);
+                        }
+                        if (msgsRaw != null && !msgsRaw.equals("null") && msgsRaw.trim().startsWith("{")) {
+                            JSONObject msgsObj = new JSONObject(msgsRaw);
+                            JSONArray mKeys = msgsObj.names();
+                            if (mKeys != null) {
+                                for (int i = 0; i < mKeys.length(); i++) {
+                                    String mk = mKeys.getString(i);
+                                    JSONObject mo = msgsObj.optJSONObject(mk);
+                                    if (mo != null) {
+                                        String id = mo.optString("id", mk);
+                                        ChatMessageItem cm = new ChatMessageItem(
+                                                id,
+                                                mo.optString("senderName", ""),
+                                                mo.optString("senderHandle", ""),
+                                                mo.optString("text", ""),
+                                                mo.optString("timeText", ""),
+                                                mo.optLong("timestamp", 0L)
+                                        );
+                                        byId.put(id, cm);
+                                    }
+                                }
+                            }
+                        }
+                        mergedMessages = new ArrayList<ChatMessageItem>(byId.values());
+                        Collections.sort(mergedMessages, new Comparator<ChatMessageItem>() {
+                            @Override
+                            public int compare(ChatMessageItem a, ChatMessageItem b) {
+                                return Long.compare(a.timestamp, b.timestamp);
+                            }
+                        });
+                        saveLocalRoomMessages(currentRoomTag, mergedMessages);
+                    }
+
+                    final List<ChatMessageItem> finalRoomMsgs = mergedMessages;
+
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            updateOnlineCountersUI(finalLocal, finalIraq, finalBaghdad);
+                            if (currentRoomTag != null && finalRoomMsgs != null && activeGlobalRoomTag != null && activeGlobalRoomTag.equals(currentRoomTag)) {
+                                renderRoomMessages(currentRoomTag, finalRoomMsgs, currentHandle);
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    private void updateOnlineCountersUI(int localCount, int iraqCount, int baghdadCount) {
+        TextView cLocal = hubRoomCounterViews.get("#دردشه محليه");
+        if (cLocal != null) cLocal.setText("👥 " + localCount + " متصل");
+
+        TextView cIraq = hubRoomCounterViews.get("#العراق");
+        if (cIraq != null) cIraq.setText("👥 " + iraqCount + " متصل");
+
+        TextView cBaghdad = hubRoomCounterViews.get("#بغداد");
+        if (cBaghdad != null) cBaghdad.setText("👥 " + baghdadCount + " متصل");
+
+        if (activeRoomOnlineCounterView != null && activeGlobalRoomTag != null) {
+            int activeCount = 1;
+            if ("#دردشه محليه".equals(activeGlobalRoomTag)) activeCount = localCount;
+            else if ("#العراق".equals(activeGlobalRoomTag)) activeCount = iraqCount;
+            else if ("#بغداد".equals(activeGlobalRoomTag)) activeCount = baghdadCount;
+            activeRoomOnlineCounterView.setText("● " + activeCount + " متصل الآن");
+        }
+    }
+
+    // ==================== تبويبات التطبيق الرئيسية (الريلز، المشتريات، البروفايل، الرومات) ====================
+    private View buildReelsTabView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(24), dp(24), dp(24), dp(24));
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        TextView iconView = new TextView(this);
+        iconView.setText("▶");
+        iconView.setTextColor(COLOR_ACCENT);
+        iconView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f);
+        iconView.setGravity(Gravity.CENTER);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("الريلز");
+        titleView.setTextColor(COLOR_TEXT_PRIMARY);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        addTopMargin(titleView, 10);
+
+        TextView descView = new TextView(this);
+        descView.setText("قسم الريلز في منصة Mada");
+        descView.setTextColor(COLOR_TEXT_SECONDARY);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        addTopMargin(descView, 4);
+
+        root.addView(iconView);
+        root.addView(titleView);
+        root.addView(descView);
+        return root;
+    }
+
+    private View buildPurchasesEmptyTabView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(24), dp(24), dp(24), dp(24));
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        TextView iconView = new TextView(this);
+        iconView.setText("🛍");
+        iconView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f);
+        iconView.setGravity(Gravity.CENTER);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("المشتريات");
+        titleView.setTextColor(COLOR_TEXT_PRIMARY);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        addTopMargin(titleView, 10);
+
+        TextView descView = new TextView(this);
+        descView.setText("لا توجد مشتريات حالياً");
+        descView.setTextColor(COLOR_TEXT_SECONDARY);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        addTopMargin(descView, 4);
+
+        root.addView(iconView);
+        root.addView(titleView);
+        root.addView(descView);
+        return root;
+    }
+
+    private View buildProfileTabView() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(COLOR_BG);
+        scroll.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        content.setPadding(dp(20), dp(42), dp(20), dp(24));
+
+        FrameLayout avatarFrame = new FrameLayout(this);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(110), dp(110));
+        avatarFrame.setLayoutParams(avatarParams);
+        avatarFrame.setBackground(createCircleDrawable(COLOR_SURFACE, COLOR_ACCENT, 3));
+        avatarFrame.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        ImageView profImg = new ImageView(this);
+        profImg.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        profImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+
+        TextView profFallback = new TextView(this);
+        profFallback.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        profFallback.setGravity(Gravity.CENTER);
+        profFallback.setText("M");
+        profFallback.setTextColor(COLOR_ACCENT);
+        profFallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f);
+        profFallback.setTypeface(Typeface.DEFAULT_BOLD);
+
+        if (cachedProfileAvatar != null) {
+            profImg.setImageBitmap(cachedProfileAvatar);
+            profFallback.setVisibility(View.GONE);
+        } else {
+            profFallback.setVisibility(View.VISIBLE);
+        }
+
+        avatarFrame.addView(profImg);
+        avatarFrame.addView(profFallback);
+        content.addView(avatarFrame);
+
+        TextView fullNameView = new TextView(this);
+        fullNameView.setText(getCurrentDisplayName());
+        fullNameView.setTextColor(COLOR_TEXT_PRIMARY);
+        fullNameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f);
+        fullNameView.setTypeface(Typeface.DEFAULT_BOLD);
+        fullNameView.setGravity(Gravity.CENTER);
+        addTopMargin(fullNameView, 12);
+        content.addView(fullNameView);
+
+        TextView handleView = new TextView(this);
+        handleView.setText(prefs.getString(KEY_USERNAME, "@mada_user"));
+        handleView.setTextColor(COLOR_ACCENT);
+        handleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        handleView.setGravity(Gravity.CENTER);
+        addTopMargin(handleView, 3);
+        content.addView(handleView);
+
+        LinearLayout infoCard = new LinearLayout(this);
+        infoCard.setOrientation(LinearLayout.VERTICAL);
+        infoCard.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
+        infoCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        addTopMargin(infoCard, 20);
+
+        infoCard.addView(createProfileInfoRow("البريد الإلكتروني", prefs.getString(KEY_EMAIL, "-")));
+        infoCard.addView(createProfileInfoRow("الجنس", prefs.getString(KEY_GENDER, "-")));
+        int savedAge = prefs.getInt(KEY_AGE, 0);
+        infoCard.addView(createProfileInfoRow("العمر", savedAge > 0 ? String.valueOf(savedAge) : "-"));
+        infoCard.addView(createProfileInfoRow("المزامنة السحابية", isCloudConfigured() ? "متصل (Firebase)" : "محلي فقط"));
+
+        content.addView(infoCard);
+
+        Button logoutBtn = createActionButton("تسجيل الخروج", false);
+        LinearLayout.LayoutParams logoutParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+        );
+        logoutParams.setMargins(0, dp(22), 0, 0);
+        logoutBtn.setLayoutParams(logoutParams);
+        logoutBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                prefs.edit().putBoolean(KEY_IS_LOGGED_IN, false).apply();
+                activeGlobalRoomTag = null;
+                showWelcomeScreen();
+            }
+        });
+        content.addView(logoutBtn);
+
+        scroll.addView(content);
+        return scroll;
+    }
+
+    private LinearLayout createProfileInfoRow(String label, String value) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextColor(COLOR_TEXT_SECONDARY);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView val = new TextView(this);
+        val.setText(TextUtils.isEmpty(value) ? "-" : value);
+        val.setTextColor(COLOR_TEXT_PRIMARY);
+        val.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        val.setTypeface(Typeface.DEFAULT_BOLD);
+
+        row.addView(lbl);
+        row.addView(val);
+        return row;
+    }
+
+    private View buildRoomsTabView() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(COLOR_BG);
+        root.setPadding(dp(24), dp(24), dp(24), dp(24));
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+
+        TextView iconView = new TextView(this);
+        iconView.setText("🎙");
+        iconView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42f);
+        iconView.setGravity(Gravity.CENTER);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("الرومات الصوتية");
+        titleView.setTextColor(COLOR_TEXT_PRIMARY);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        addTopMargin(titleView, 10);
+
+        TextView descView = new TextView(this);
+        descView.setText("الرومات الصوتية قيد التطوير في منصة Mada");
+        descView.setTextColor(COLOR_TEXT_SECONDARY);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        addTopMargin(descView, 4);
+
+        root.addView(iconView);
+        root.addView(titleView);
+        root.addView(descView);
+        return root;
+    }
+
+    // ==================== اختيار الصور ومعالجتها الدائرية ====================
+    private void openImagePicker() {
+        Intent intent = new Intent(Intent.ACTION_PICK);
+        intent.setType("image/*");
+        startActivityForResult(intent, PICK_IMAGE_REQUEST);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_IMAGE_REQUEST && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            Uri imageUri = data.getData();
+            try {
+                InputStream inputStream = getContentResolver().openInputStream(imageUri);
+                Bitmap original = BitmapFactory.decodeStream(inputStream);
+                if (inputStream != null) inputStream.close();
+                if (original != null) {
+                    selectedCircularBitmap = createCircularBitmap(original);
+                    if (avatarImageView != null) {
+                        avatarImageView.setImageBitmap(selectedCircularBitmap);
+                    }
+                    if (avatarHintView != null) {
+                        avatarHintView.setVisibility(View.GONE);
+                    }
+                }
+            } catch (Exception e) {
+                Toast.makeText(this, "تعذر تحميل الصورة المختارة", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private Bitmap createCircularBitmap(Bitmap source) {
+        int size = Math.min(source.getWidth(), source.getHeight());
+        int x = (source.getWidth() - size) / 2;
+        int y = (source.getHeight() - size) / 2;
+        Bitmap square = Bitmap.createBitmap(source, x, y, size, size);
+
+        int outSize = 360;
+        Bitmap scaled = Bitmap.createScaledBitmap(square, outSize, outSize, true);
+        Bitmap output = Bitmap.createBitmap(outSize, outSize, Bitmap.Config.ARGB_8888);
+
+        Canvas canvas = new Canvas(output);
+        Paint paint = new Paint();
+        paint.setAntiAlias(true);
+        BitmapShader shader = new BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        paint.setShader(shader);
+
+        float radius = outSize / 2f;
+        canvas.drawCircle(radius, radius, radius, paint);
+        return output;
+    }
+
+    private Bitmap decodeBase64Bitmap(String b64) {
+        if (TextUtils.isEmpty(b64)) return null;
+        try {
+            byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ==================== أدوات الشبكة لـ Firebase Realtime Database ====================
+    private String encodeFirebaseKey(String rawKey) {
+        if (rawKey == null) return "unknown";
+        String clean = rawKey.trim().toLowerCase(Locale.ROOT)
+                .replace(".", "_")
+                .replace("$", "_")
+                .replace("#", "_")
+                .replace("[", "_")
+                .replace("]", "_")
+                .replace("/", "_");
+        try {
+            return URLEncoder.encode(clean, "UTF-8");
+        } catch (Exception e) {
+            return clean;
+        }
+    }
+
+    private String httpGet(String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+
+            int code = conn.getResponseCode();
+            InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) return null;
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            reader.close();
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private boolean httpPutJson(String urlStr, String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setDoOutput(true);
+
+            OutputStream os = conn.getOutputStream();
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+            os.close();
+
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    // ==================== أدوات بناء الواجهات والتنسيق ====================
+    private LinearLayout createLabeledInputBlock(String label, String hint, int inputType, boolean isPassword) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+
+        TextView lbl = new TextView(this);
+        lbl.setText(label);
+        lbl.setTextColor(COLOR_TEXT_PRIMARY);
+        lbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        lbl.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams lblParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        lblParams.setMargins(0, 0, 0, dp(6));
+        lbl.setLayoutParams(lblParams);
+        block.addView(lbl);
+
+        final EditText input = new EditText(this);
+        input.setHint(hint);
+        input.setHintTextColor(COLOR_TEXT_SECONDARY);
+        input.setTextColor(COLOR_TEXT_PRIMARY);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        input.setInputType(inputType);
+        input.setSingleLine(true);
+        input.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(14), 2));
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        input.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(48)
+        ));
+
+        if (isPassword) {
+            input.setTypeface(Typeface.DEFAULT);
+        }
+
+        block.addView(input);
+        block.setTag(input);
+        return block;
+    }
+
+    private TextView createSelectableChip(String text) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        styleChip(chip, false);
+        return chip;
+    }
+
+    private void styleChip(TextView chip, boolean selected) {
+        if (selected) {
+            chip.setBackground(createCardDrawable(COLOR_ACCENT, COLOR_ACCENT, dp(14), 2));
+            chip.setTextColor(COLOR_ON_ACCENT);
+        } else {
+            chip.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(14), 2));
+            chip.setTextColor(COLOR_TEXT_PRIMARY);
+        }
+    }
+
+    private Button createActionButton(String text, boolean primary) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setAllCaps(false);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        if (primary) {
+            btn.setBackground(createCardDrawable(COLOR_ACCENT, COLOR_ACCENT, dp(15), 0));
+            btn.setTextColor(COLOR_ON_ACCENT);
+        } else {
+            btn.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(15), 2));
+            btn.setTextColor(COLOR_TEXT_PRIMARY);
+        }
+        return btn;
+    }
+
+    private GradientDrawable createCardDrawable(int fillColor, int strokeColor, int radiusPx, int strokeWidthDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.RECTANGLE);
+        gd.setColor(fillColor);
+        gd.setCornerRadius(radiusPx);
+        if (strokeWidthDp > 0) {
+            gd.setStroke(dp(strokeWidthDp), strokeColor);
+        }
+        return gd;
+    }
+
+    private GradientDrawable createCircleDrawable(int fillColor, int strokeColor, int strokeWidthDp) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(fillColor);
+        if (strokeWidthDp > 0) {
+            gd.setStroke(dp(strokeWidthDp), strokeColor);
+        }
+        return gd;
+    }
+
+    private void addTopMargin(View view, int marginDp) {
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) lp).topMargin = dp(marginDp);
+            view.setLayoutParams(lp);
+        } else if (lp instanceof RelativeLayout.LayoutParams) {
+            ((RelativeLayout.LayoutParams) lp).topMargin = dp(marginDp);
+            view.setLayoutParams(lp);
+        }
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+        );
+    }
+
+    // ==================== ربط شريط الرسائل مع الكيبورد بأسلوب تليجرام ====================
     private void bindTelegramKeyboardComposer(final View rootView, final View composerView, final ScrollView messagesScroll) {
         if (rootView == null || composerView == null) return;
 
@@ -967,6 +2883,38 @@ public class MainActivity extends Activity {
         });
     }
 
+    private View madaLocateComposerBar(View view) {
+        if (view == null) return null;
+        if ("MADA_COMPOSER_BAR".equals(view.getTag())) {
+            return view;
+        }
+        if (view instanceof LinearLayout) {
+            LinearLayout row = (LinearLayout) view;
+            if (row.getOrientation() == LinearLayout.HORIZONTAL && row.getChildCount() >= 2) {
+                boolean hasEdit = false;
+                boolean hasAction = false;
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    View child = row.getChildAt(i);
+                    if (child instanceof EditText) hasEdit = true;
+                    if (child instanceof Button || child instanceof ImageButton || child instanceof TextView) {
+                        if (!(child instanceof EditText)) hasAction = true;
+                    }
+                }
+                if (hasEdit && hasAction) {
+                    return row;
+                }
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View match = madaLocateComposerBar(group.getChildAt(i));
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+
     private void attachTelegramComposerToActiveRoom() {
         if (activeMainTab != TAB_CHATS || activeGlobalRoomTag == null) return;
         final View rootView = mainTabContentContainer != null
@@ -977,19 +2925,6 @@ public class MainActivity extends Activity {
         View composer = madaLocateComposerBar(rootView);
         if (composer != null) {
             bindTelegramKeyboardComposer(rootView, composer, activeMessagesScrollView);
-        }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (mainTabContentContainer != null) {
-            mainTabContentContainer.post(new Runnable() {
-                @Override
-                public void run() {
-                    attachTelegramComposerToActiveRoom();
-                }
-            });
         }
     }
 }
