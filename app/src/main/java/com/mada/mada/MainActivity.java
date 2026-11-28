@@ -297,7 +297,7 @@ public class MainActivity extends Activity {
     }
 
     private void installSystemInsetsListener() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITLP_WATCH || Build.VERSION.SDK_INT >= 20) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH || Build.VERSION.SDK_INT >= 20) {
             screenContainer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
                 @Override
                 public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
