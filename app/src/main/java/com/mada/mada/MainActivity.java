@@ -18,6 +18,8 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CountDownTimer;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -40,15 +42,29 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
+import java.util.Set;
 
 import javax.mail.Authenticator;
 import javax.mail.Message;
@@ -73,7 +89,7 @@ public class MainActivity extends Activity {
     public static final int COLOR_SUCCESS = Color.parseColor("#34D399");
     public static final int COLOR_BUBBLE_IN = Color.parseColor("#1B2632");
 
-    // ألوان مميزة للغرف وحقول الدردشة العالمية
+    // ألوان مميزة لحقول الغرف المفتوحة
     private static final int COLOR_ROOM_LOCAL_BG = Color.parseColor("#132636");
     private static final int COLOR_ROOM_LOCAL_BORDER = Color.parseColor("#2DD4BF");
     private static final int COLOR_ROOM_IRAQ_BG = Color.parseColor("#1A233A");
@@ -85,9 +101,15 @@ public class MainActivity extends Activity {
     private static final String SMTP_SENDER_EMAIL = "r5tr123300@gmail.com";
     private static final String SMTP_APP_PASSWORD = "txcuvxlisuvbxnps";
 
+    // رابط قاعدة البيانات السحابية المشتركة بين كل الأجهزة (Firebase Realtime Database)
+    // ضع رابط مشروعك هنا مثال: "https://your-project-default-rtdb.firebaseio.com"
+    private static final String FIREBASE_DB_URL = "";
+
     // إعدادات الجلسة والأمان
     private static final long RESEND_COOLDOWN_MS = 60_000L;
     private static final long OTP_EXPIRY_MS = 10 * 60_000L;
+    private static final long BACK_EXIT_WINDOW_MS = 2_000L;
+    private static final long ONLINE_PRESENCE_TTL_MS = 35_000L;
 
     private static final String PREFS_NAME = "mada_account_prefs";
     private static final String KEY_HAS_ACCOUNT = "has_account";
@@ -100,8 +122,10 @@ public class MainActivity extends Activity {
     private static final String KEY_GENDER = "gender";
     private static final String KEY_AGE = "age";
     private static final String KEY_AVATAR_B64 = "avatar_b64";
+    private static final String KEY_DEVICE_UID = "device_uid";
+    private static final String KEY_LOCAL_MESSAGES_PREFIX = "room_msgs_v2_";
 
-    // تبويبات الشريط السفلي (0: الريلز، 1: المشتريات، 2: البروفايل في المنتصف، 3: الرومات، 4: الدردشة)
+    // تبويبات الشريط السفلي
     private static final int TAB_REELS = 0;
     private static final int TAB_PURCHASES = 1;
     private static final int TAB_PROFILE = 2;
@@ -122,10 +146,12 @@ public class MainActivity extends Activity {
     private FrameLayout mainTabContentContainer;
     private LinearLayout bottomNavBar;
 
-    // الغرفة المفتوحة حالياً داخل الدردشة العالمية (null = قائمة الغرف الرئيسية)
+    // الغرفة المفتوحة حالياً (null = قائمة الغرف المفتوحة)
     private String activeGlobalRoomTag = null;
-    private final Map<String, Integer> roomOnlineCounts = new HashMap<String, Integer>();
-    private final Map<String, StringBuilder> roomMessagesStore = new HashMap<String, StringBuilder>();
+    private LinearLayout activeMessagesListView;
+    private ScrollView activeMessagesScrollView;
+    private TextView activeRoomOnlineCounterView;
+    private final Map<String, TextView> hubRoomCounterViews = new HashMap<String, TextView>();
 
     // بيانات مؤقتة بانتظار التحقق من البريد الإلكتروني
     private String pendingFirstName = "";
@@ -140,18 +166,50 @@ public class MainActivity extends Activity {
     private long otpGeneratedAtMillis = 0L;
     private CountDownTimer resendTimer;
 
+    // للرجوع عبر زر الإيماءات / زر الرجوع في الهاتف (ضغطتان للخروج النهائي)
+    private long lastBackPressedMillis = 0L;
+
+    // مؤقت مزامنة الرسائل والمتصلين الحقيقيين أونلاين
+    private final Handler syncHandler = new Handler(Looper.getMainLooper());
+    private final Runnable syncRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isLoggedInNow()) {
+                pingPresenceAndFetchCloudData();
+            }
+            syncHandler.postDelayed(this, 3500L);
+        }
+    };
+
+    private static class ChatMessageItem {
+        final String id;
+        final String senderName;
+        final String senderHandle;
+        final String text;
+        final String timeText;
+        final long timestamp;
+
+        ChatMessageItem(String id, String senderName, String senderHandle, String text, String timeText, long timestamp) {
+            this.id = id;
+            this.senderName = senderName;
+            this.senderHandle = senderHandle;
+            this.text = text;
+            this.timeText = timeText;
+            this.timestamp = timestamp;
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // ضبط استجابة الكيبورد بحيث يدفع المحتوى وشريط الكتابة للأعلى ولا يخفيه
         getWindow().setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
                         | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
         );
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        initGlobalRoomsState();
+        ensureDeviceUid();
 
         screenContainer = new FrameLayout(this);
         screenContainer.setBackgroundColor(COLOR_BG);
@@ -162,39 +220,94 @@ public class MainActivity extends Activity {
 
         setContentView(screenContainer);
 
-        boolean hasAccount = prefs.getBoolean(KEY_HAS_ACCOUNT, false);
-        boolean isLoggedIn = prefs.getBoolean(KEY_IS_LOGGED_IN, false);
-
-        if (hasAccount && isLoggedIn) {
+        if (isLoggedInNow()) {
             showMainAppShell(TAB_CHATS);
         } else {
             showWelcomeScreen();
         }
     }
 
-    private void initGlobalRoomsState() {
-        roomOnlineCounts.put("#دردشه محليه", 148);
-        roomOnlineCounts.put("#العراق", 412);
-        roomOnlineCounts.put("#بغداد", 265);
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (isLoggedInNow()) {
+            syncHandler.removeCallbacks(syncRunnable);
+            syncHandler.post(syncRunnable);
+        }
+    }
 
-        if (!roomMessagesStore.containsKey("#دردشه محليه")) {
-            roomMessagesStore.put("#دردشه محليه", new StringBuilder(
-                    "نور العراق|05:40 م|أهلاً بالجميع في الدردشة المحلية، شاركونا أخباركم وسوالفكم.\n"
-                            + "ليث المياحي|05:44 م|مساء الخير شباب، الأجواء اليوم حلوة والكل متواجد."
-            ));
+    @Override
+    protected void onStop() {
+        super.onStop();
+        syncHandler.removeCallbacks(syncRunnable);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (isLoggedInNow()) {
+            if (activeMainTab == TAB_CHATS && activeGlobalRoomTag != null) {
+                activeGlobalRoomTag = null;
+                switchMainTab(TAB_CHATS);
+                return;
+            }
+            if (activeMainTab != TAB_CHATS) {
+                switchMainTab(TAB_CHATS);
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now - lastBackPressedMillis <= BACK_EXIT_WINDOW_MS) {
+                super.onBackPressed();
+            } else {
+                lastBackPressedMillis = now;
+                Toast.makeText(this, "اضغط رجوع مرة أخرى للخروج من التطبيق", Toast.LENGTH_SHORT).show();
+            }
+            return;
         }
-        if (!roomMessagesStore.containsKey("#العراق")) {
-            roomMessagesStore.put("#العراق", new StringBuilder(
-                    "حيدر البصري|05:31 م|حياكم الله في غرفة #العراق العالمية، من أي محافظة متواجدين اليوم؟\n"
-                            + "مروة الكاظمية|05:37 م|من بغداد، منورين جميعاً."
-            ));
+
+        if (screenContainer != null && screenContainer.getChildCount() > 0) {
+            // إذا لم يكن في شاشة الترحيب، ارجع للترحيب
+            showWelcomeScreen();
+            return;
         }
-        if (!roomMessagesStore.containsKey("#بغداد")) {
-            roomMessagesStore.put("#بغداد", new StringBuilder(
-                    "مصطفى الكرادة|05:48 م|هلا بأهل بغداد وكل من يمر من هنا، دردشة مفتوحة للجميع.\n"
-                            + "سارة المنصور|05:51 م|مساء الورد، شلونكم أهل بغداد؟"
-            ));
+
+        long now = System.currentTimeMillis();
+        if (now - lastBackPressedMillis <= BACK_EXIT_WINDOW_MS) {
+            super.onBackPressed();
+        } else {
+            lastBackPressedMillis = now;
+            Toast.makeText(this, "اضغط رجوع مرة أخرى للخروج من التطبيق", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private boolean isLoggedInNow() {
+        return prefs.getBoolean(KEY_HAS_ACCOUNT, false) && prefs.getBoolean(KEY_IS_LOGGED_IN, false);
+    }
+
+    private void ensureDeviceUid() {
+        String uid = prefs.getString(KEY_DEVICE_UID, "");
+        if (TextUtils.isEmpty(uid)) {
+            uid = "dev_" + System.currentTimeMillis() + "_" + (1000 + new Random().nextInt(8999));
+            prefs.edit().putString(KEY_DEVICE_UID, uid).apply();
+        }
+    }
+
+    private String getCurrentDisplayName() {
+        String firstName = prefs.getString(KEY_FIRST_NAME, "").trim();
+        String lastName = prefs.getString(KEY_LAST_NAME, "").trim();
+        String full = (firstName + " " + lastName).trim();
+        if (!TextUtils.isEmpty(full)) return full;
+        return prefs.getString(KEY_USERNAME, "@mada_user");
+    }
+
+    private String getRoomKey(String roomTag) {
+        if ("#دردشه محليه".equals(roomTag)) return "local_chat";
+        if ("#العراق".equals(roomTag)) return "iraq";
+        if ("#بغداد".equals(roomTag)) return "baghdad";
+        return roomTag.replaceAll("[^a-zA-Z0-9_]", "_");
+    }
+
+    private boolean isCloudConfigured() {
+        return !TextUtils.isEmpty(FIREBASE_DB_URL) && FIREBASE_DB_URL.startsWith("https://");
     }
 
     // ==================== الصفحة الأولى ====================
@@ -340,10 +453,7 @@ public class MainActivity extends Activity {
         content.addView(pageSubtitle);
 
         FrameLayout avatarWrapper = new FrameLayout(this);
-        LinearLayout.LayoutParams avatarWrapperParams = new LinearLayout.LayoutParams(
-                dp(118),
-                dp(118)
-        );
+        LinearLayout.LayoutParams avatarWrapperParams = new LinearLayout.LayoutParams(dp(118), dp(118));
         avatarWrapperParams.gravity = Gravity.CENTER_HORIZONTAL;
         avatarWrapper.setLayoutParams(avatarWrapperParams);
         avatarWrapper.setBackground(createCircleDrawable(
@@ -586,10 +696,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(
-                dp(116),
-                dp(44)
-        );
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -846,10 +953,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(
-                dp(116),
-                dp(44)
-        );
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -1022,11 +1126,45 @@ public class MainActivity extends Activity {
                 .putString(KEY_AVATAR_B64, avatarBase64)
                 .apply();
 
+        uploadAccountToCloud(firstName, lastName, handle, email, password, gender, age, avatarBase64);
+
         Toast.makeText(this, "تم التحقق من البريد وتفعيل حسابك في Mada", Toast.LENGTH_SHORT).show();
         showMainAppShell(TAB_CHATS);
     }
 
-    // ==================== صفحة تسجيل الدخول ====================
+    private void uploadAccountToCloud(
+            final String firstName,
+            final String lastName,
+            final String handle,
+            final String email,
+            final String password,
+            final String gender,
+            final int age,
+            final String avatarBase64
+    ) {
+        if (!isCloudConfigured()) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String safeKey = encodeFirebaseKey(email);
+                    JSONObject obj = new JSONObject();
+                    obj.put("firstName", firstName);
+                    obj.put("lastName", lastName);
+                    obj.put("username", handle);
+                    obj.put("email", email);
+                    obj.put("password", password);
+                    obj.put("gender", gender);
+                    obj.put("age", age);
+                    obj.put("avatarB64", avatarBase64);
+                    httpPutJson(FIREBASE_DB_URL + "/users/" + safeKey + ".json", obj.toString());
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    // ==================== صفحة تسجيل الدخول (يدعم استرجاع الحساب حتى بعد إعادة التثبيت) ====================
     private void showLoginScreen() {
         stopResendTimer();
         screenContainer.removeAllViews();
@@ -1097,6 +1235,10 @@ public class MainActivity extends Activity {
                 false
         );
         final EditText emailInput = (EditText) emailBox.getTag();
+        String prefillEmail = prefs.getString(KEY_EMAIL, "");
+        if (!TextUtils.isEmpty(prefillEmail)) {
+            emailInput.setText(prefillEmail);
+        }
         card.addView(emailBox);
 
         LinearLayout passwordBox = createLabeledInputBlock(
@@ -1130,7 +1272,7 @@ public class MainActivity extends Activity {
 
         content.addView(card);
 
-        Button submitLoginBtn = createActionButton("تسجيل", true);
+        final Button submitLoginBtn = createActionButton("تسجيل", true);
         LinearLayout.LayoutParams loginBtnParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 dp(52)
@@ -1140,8 +1282,8 @@ public class MainActivity extends Activity {
         submitLoginBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String enteredEmail = emailInput.getText().toString().trim().toLowerCase(Locale.ROOT);
-                String enteredPassword = passwordInput.getText().toString();
+                final String enteredEmail = emailInput.getText().toString().trim().toLowerCase(Locale.ROOT);
+                final String enteredPassword = passwordInput.getText().toString();
 
                 if (enteredEmail.isEmpty() || !Patterns.EMAIL_ADDRESS.matcher(enteredEmail).matches()) {
                     emailInput.setError("أدخل بريد إلكتروني صحيح");
@@ -1154,19 +1296,79 @@ public class MainActivity extends Activity {
                     return;
                 }
 
-                boolean hasAccount = prefs.getBoolean(KEY_HAS_ACCOUNT, false);
+                // 1) التحقق محلياً إن وجد الحساب على الجهاز
+                boolean hasLocalAccount = prefs.getBoolean(KEY_HAS_ACCOUNT, false);
                 String savedEmail = prefs.getString(KEY_EMAIL, "").toLowerCase(Locale.ROOT);
                 String savedPassword = prefs.getString(KEY_PASSWORD, "");
 
-                if (!hasAccount || savedEmail.isEmpty()) {
-                    Toast.makeText(MainActivity.this, "لا يوجد حساب مسجل بعد، أنشئ حساباً جديداً أولاً", Toast.LENGTH_LONG).show();
+                if (hasLocalAccount && enteredEmail.equals(savedEmail) && enteredPassword.equals(savedPassword)) {
+                    prefs.edit().putBoolean(KEY_IS_LOGGED_IN, true).apply();
+                    Toast.makeText(MainActivity.this, "تم تسجيل الدخول بنجاح", Toast.LENGTH_SHORT).show();
+                    showMainAppShell(TAB_CHATS);
                     return;
                 }
 
-                if (enteredEmail.equals(savedEmail) && enteredPassword.equals(savedPassword)) {
-                    prefs.edit().putBoolean(KEY_IS_LOGGED_IN, true).apply();
-                    Toast.makeText(MainActivity.this, "تم تسجيل الدخول واسترجاع حسابك بنجاح", Toast.LENGTH_SHORT).show();
-                    showMainAppShell(TAB_CHATS);
+                // 2) البحث في السحابة (لاسترجاع الحساب حتى بعد حذف التطبيق وإعادة تثبيته)
+                if (isCloudConfigured()) {
+                    submitLoginBtn.setEnabled(false);
+                    submitLoginBtn.setText("جاري التحقق من الحساب...");
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                String safeKey = encodeFirebaseKey(enteredEmail);
+                                String rawJson = httpGet(FIREBASE_DB_URL + "/users/" + safeKey + ".json");
+                                if (rawJson != null && !rawJson.equals("null") && rawJson.trim().startsWith("{")) {
+                                    JSONObject userObj = new JSONObject(rawJson);
+                                    String cloudPass = userObj.optString("password", "");
+                                    if (enteredPassword.equals(cloudPass)) {
+                                        final String fName = userObj.optString("firstName", "");
+                                        final String lName = userObj.optString("lastName", "");
+                                        final String handle = userObj.optString("username", "@mada_user");
+                                        final String gender = userObj.optString("gender", "");
+                                        final int age = userObj.optInt("age", 0);
+                                        final String avatarB64 = userObj.optString("avatarB64", "");
+
+                                        runOnUiThread(new Runnable() {
+                                            @Override
+                                            public void run() {
+                                                submitLoginBtn.setEnabled(true);
+                                                submitLoginBtn.setText("تسجيل");
+                                                Bitmap rawAv = decodeBase64Bitmap(avatarB64);
+                                                cachedProfileAvatar = rawAv != null ? createCircularBitmap(rawAv) : null;
+                                                prefs.edit()
+                                                        .putBoolean(KEY_HAS_ACCOUNT, true)
+                                                        .putBoolean(KEY_IS_LOGGED_IN, true)
+                                                        .putString(KEY_FIRST_NAME, fName)
+                                                        .putString(KEY_LAST_NAME, lName)
+                                                        .putString(KEY_USERNAME, handle)
+                                                        .putString(KEY_EMAIL, enteredEmail)
+                                                        .putString(KEY_PASSWORD, enteredPassword)
+                                                        .putString(KEY_GENDER, gender)
+                                                        .putInt(KEY_AGE, age)
+                                                        .putString(KEY_AVATAR_B64, avatarB64)
+                                                        .apply();
+                                                Toast.makeText(MainActivity.this, "تم استرجاع حسابك وتسجيل الدخول", Toast.LENGTH_SHORT).show();
+                                                showMainAppShell(TAB_CHATS);
+                                            }
+                                        });
+                                        return;
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            }
+
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    submitLoginBtn.setEnabled(true);
+                                    submitLoginBtn.setText("تسجيل");
+                                    passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
+                                    passwordInput.requestFocus();
+                                }
+                            });
+                        }
+                    }).start();
                 } else {
                     passwordInput.setError("البريد الإلكتروني أو كلمة المرور غير صحيحة");
                     passwordInput.requestFocus();
@@ -1191,10 +1393,7 @@ public class MainActivity extends Activity {
 
         Button backBtn = createActionButton("رجوع", false);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(
-                dp(116),
-                dp(44)
-        );
+        RelativeLayout.LayoutParams backParams = new RelativeLayout.LayoutParams(dp(116), dp(44));
         backParams.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
         backParams.addRule(RelativeLayout.CENTER_VERTICAL);
         backBtn.setLayoutParams(backParams);
@@ -1244,21 +1443,38 @@ public class MainActivity extends Activity {
                 .setPositiveButton("تحديث", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        String mail = emailField.getText().toString().trim().toLowerCase(Locale.ROOT);
-                        String newPass = newPassField.getText().toString();
+                        final String mail = emailField.getText().toString().trim().toLowerCase(Locale.ROOT);
+                        final String newPass = newPassField.getText().toString();
                         String savedMail = prefs.getString(KEY_EMAIL, "").toLowerCase(Locale.ROOT);
 
-                        if (!prefs.getBoolean(KEY_HAS_ACCOUNT, false) || !mail.equals(savedMail)) {
-                            Toast.makeText(MainActivity.this, "البريد الإلكتروني غير مطابق للحساب المسجل", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
                         if (newPass.length() < 6) {
                             Toast.makeText(MainActivity.this, "كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أكثر", Toast.LENGTH_SHORT).show();
                             return;
                         }
 
-                        prefs.edit().putString(KEY_PASSWORD, newPass).apply();
-                        Toast.makeText(MainActivity.this, "تم تحديث كلمة المرور بنجاح، سجل دخولك الآن", Toast.LENGTH_SHORT).show();
+                        if (!TextUtils.isEmpty(savedMail) && mail.equals(savedMail)) {
+                            prefs.edit().putString(KEY_PASSWORD, newPass).apply();
+                        }
+
+                        if (isCloudConfigured() && !TextUtils.isEmpty(mail)) {
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        String safeKey = encodeFirebaseKey(mail);
+                                        String rawJson = httpGet(FIREBASE_DB_URL + "/users/" + safeKey + ".json");
+                                        if (rawJson != null && rawJson.trim().startsWith("{")) {
+                                            JSONObject obj = new JSONObject(rawJson);
+                                            obj.put("password", newPass);
+                                            httpPutJson(FIREBASE_DB_URL + "/users/" + safeKey + ".json", obj.toString());
+                                        }
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                            }).start();
+                        }
+
+                        Toast.makeText(MainActivity.this, "تم تحديث كلمة المرور بنجاح", Toast.LENGTH_SHORT).show();
                     }
                 })
                 .setNegativeButton("إلغاء", null)
@@ -1305,6 +1521,9 @@ public class MainActivity extends Activity {
         screenContainer.addView(shellRoot);
 
         switchMainTab(initialTab);
+
+        syncHandler.removeCallbacks(syncRunnable);
+        syncHandler.post(syncRunnable);
     }
 
     private LinearLayout buildTelegramStyleBottomBar() {
@@ -1327,8 +1546,6 @@ public class MainActivity extends Activity {
         ));
         itemsRow.setPadding(0, dp(4), 0, 0);
 
-        // ترتيب العناصر الخمسة:
-        // 0: الريلز | 1: المشتريات | 2: البروفايل (في المنتصف ومميز) | 3: الرومات | 4: الدردشة
         itemsRow.addView(createBottomTabItem(TAB_REELS, "الريلز", "▶", false));
         itemsRow.addView(createBottomTabItem(TAB_PURCHASES, "المشتريات", "🛍", false));
         itemsRow.addView(createBottomTabItem(TAB_PROFILE, "البروفايل", "👤", true));
@@ -1438,6 +1655,9 @@ public class MainActivity extends Activity {
 
         if (mainTabContentContainer == null) return;
         mainTabContentContainer.removeAllViews();
+        activeMessagesListView = null;
+        activeMessagesScrollView = null;
+        activeRoomOnlineCounterView = null;
 
         switch (tab) {
             case TAB_REELS:
@@ -1463,9 +1683,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ==================== تبويب الدردشة: حقول الغرف العالمية المميزة ====================
+    // ==================== صفحة غرف الدردشة المفتوحة (بدون البانر العلوي وبدون أرقام مزيفة) ====================
     private View buildChatsRoomsHubView() {
-        String handle = prefs.getString(KEY_USERNAME, "@mada_user");
+        hubRoomCounterViews.clear();
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -1480,73 +1700,32 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(COLOR_BG);
         root.setPadding(dp(16), dp(36), dp(16), dp(22));
 
-        // رأس صفحة الدردشة
-        LinearLayout topHeader = new LinearLayout(this);
-        topHeader.setOrientation(LinearLayout.HORIZONTAL);
-        topHeader.setGravity(Gravity.CENTER_VERTICAL);
-        topHeader.setBackground(createCardDrawable(COLOR_SURFACE, COLOR_BORDER, dp(18), 1));
-        topHeader.setPadding(dp(16), dp(14), dp(16), dp(14));
-
-        LinearLayout titleCol = new LinearLayout(this);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView titleView = new TextView(this);
-        titleView.setText("الدردشة العالمية");
-        titleView.setTextColor(COLOR_TEXT_PRIMARY);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-
-        TextView subtitleView = new TextView(this);
-        subtitleView.setText("اختر حقلاً للدخول المباشر إلى المحادثة ومشاهدة المتصلين");
-        subtitleView.setTextColor(COLOR_TEXT_SECONDARY);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        addTopMargin(subtitleView, 3);
-
-        titleCol.addView(titleView);
-        titleCol.addView(subtitleView);
-
-        TextView userChip = new TextView(this);
-        userChip.setText(handle);
-        userChip.setTextColor(COLOR_ACCENT);
-        userChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
-        userChip.setTypeface(Typeface.DEFAULT_BOLD);
-        userChip.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_ACCENT, dp(12), 1));
-        userChip.setPadding(dp(10), dp(6), dp(10), dp(6));
-
-        topHeader.addView(titleCol);
-        topHeader.addView(userChip);
-        root.addView(topHeader);
-
-        // عنوان قسم الحقول
         TextView sectionLabel = new TextView(this);
         sectionLabel.setText("غرف الدردشة المفتوحة");
-        sectionLabel.setTextColor(COLOR_TEXT_SECONDARY);
-        sectionLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        sectionLabel.setTextColor(COLOR_TEXT_PRIMARY);
+        sectionLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f);
         sectionLabel.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams secParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        secParams.setMargins(dp(4), dp(18), 0, dp(10));
+        secParams.setMargins(dp(4), 0, 0, dp(14));
         sectionLabel.setLayoutParams(secParams);
         root.addView(sectionLabel);
 
-        // الحقل الأول: #دردشه محليه
         root.addView(createFeaturedGlobalRoomCard(
                 "#دردشه محليه",
-                "مساحة تفاعلية سريعة للتواصل اليومي والأجواء المحلية",
+                "غرفة الدردشة المحلية المباشرة",
                 "مباشر",
                 COLOR_ROOM_LOCAL_BG,
                 COLOR_ROOM_LOCAL_BORDER,
                 Color.parseColor("#2DD4BF")
         ));
 
-        // الحقل الثاني: #العراق
         LinearLayout iraqCard = createFeaturedGlobalRoomCard(
                 "#العراق",
-                "تجمع أبناء المحافظات كافة في دردشة عامة نابضة بالحياة",
-                "الأكثر نشاطاً",
+                "غرفة الدردشة المفتوحة للعراق",
+                "مفتوحة",
                 COLOR_ROOM_IRAQ_BG,
                 COLOR_ROOM_IRAQ_BORDER,
                 COLOR_ACCENT
@@ -1554,11 +1733,10 @@ public class MainActivity extends Activity {
         addTopMargin(iraqCard, 12);
         root.addView(iraqCard);
 
-        // الحقل الثالث: #بغداد
         LinearLayout baghdadCard = createFeaturedGlobalRoomCard(
                 "#بغداد",
-                "غرفة العاصمة للتعارف والنقاشات الحية لحظة بلحظة",
-                "نشط الآن",
+                "غرفة الدردشة المفتوحة لبغداد",
+                "مفتوحة",
                 COLOR_ROOM_BAGHDAD_BG,
                 COLOR_ROOM_BAGHDAD_BORDER,
                 Color.parseColor("#C4B5FD")
@@ -1578,14 +1756,11 @@ public class MainActivity extends Activity {
             int borderColor,
             int accentColor
     ) {
-        int onlineCount = roomOnlineCounts.containsKey(hashtagTitle) ? roomOnlineCounts.get(hashtagTitle) : 100;
-
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(createCardDrawable(bgColor, borderColor, dp(20), 2));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
 
-        // الصف العلوي: الهاشتاغ + شارة الحالة
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1609,7 +1784,6 @@ public class MainActivity extends Activity {
         topRow.addView(statusPill);
         card.addView(topRow);
 
-        // الوصف المختصر
         TextView descView = new TextView(this);
         descView.setText(description);
         descView.setTextColor(COLOR_TEXT_SECONDARY);
@@ -1617,19 +1791,19 @@ public class MainActivity extends Activity {
         addTopMargin(descView, 7);
         card.addView(descView);
 
-        // الصف السفلي: عدد الموجودين والمتصلين + زر الدخول للدردشة العالمية
         LinearLayout bottomRow = new LinearLayout(this);
         bottomRow.setOrientation(LinearLayout.HORIZONTAL);
         bottomRow.setGravity(Gravity.CENTER_VERTICAL);
         addTopMargin(bottomRow, 14);
 
         TextView onlineCounter = new TextView(this);
-        onlineCounter.setText("👥 " + onlineCount + " موجود ومتصل");
+        onlineCounter.setText("👥 1 متصل");
         onlineCounter.setTextColor(COLOR_SUCCESS);
         onlineCounter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         onlineCounter.setTypeface(Typeface.DEFAULT_BOLD);
         onlineCounter.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(12), 1));
         onlineCounter.setPadding(dp(10), dp(6), dp(10), dp(6));
+        hubRoomCounterViews.put(hashtagTitle, onlineCounter);
 
         View spacer = new View(this);
         spacer.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1f));
@@ -1658,15 +1832,10 @@ public class MainActivity extends Activity {
         return card;
     }
 
-    // ==================== شاشة المحادثة العالمية بأسلوب التليجرام ====================
+    // ==================== شاشة المحادثة داخل الغرفة ====================
     private View buildGlobalRoomConversationView(final String roomTag) {
-        String firstName = prefs.getString(KEY_FIRST_NAME, "");
-        String lastName = prefs.getString(KEY_LAST_NAME, "");
-        final String currentSenderName = TextUtils.isEmpty((firstName + " " + lastName).trim())
-                ? prefs.getString(KEY_USERNAME, "@mada_user")
-                : (firstName + " " + lastName).trim();
-
-        int onlineCount = roomOnlineCounts.containsKey(roomTag) ? roomOnlineCounts.get(roomTag) : 120;
+        final String currentSenderName = getCurrentDisplayName();
+        final String currentSenderHandle = prefs.getString(KEY_USERNAME, "@mada_user");
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1676,7 +1845,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        // شريط علوي للغرفة بأسلوب التليجرام
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1712,14 +1880,14 @@ public class MainActivity extends Activity {
         roomTitleView.setTypeface(Typeface.DEFAULT_BOLD);
         roomTitleView.setSingleLine(true);
 
-        TextView roomOnlineView = new TextView(this);
-        roomOnlineView.setText("● " + onlineCount + " متصل الآن في الدردشة العالمية");
-        roomOnlineView.setTextColor(COLOR_SUCCESS);
-        roomOnlineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        roomOnlineView.setSingleLine(true);
+        activeRoomOnlineCounterView = new TextView(this);
+        activeRoomOnlineCounterView.setText("● 1 متصل الآن");
+        activeRoomOnlineCounterView.setTextColor(COLOR_SUCCESS);
+        activeRoomOnlineCounterView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        activeRoomOnlineCounterView.setSingleLine(true);
 
         roomMeta.addView(roomTitleView);
-        roomMeta.addView(roomOnlineView);
+        roomMeta.addView(activeRoomOnlineCounterView);
 
         topBar.addView(backToRoomsBtn);
         topBar.addView(roomMeta);
@@ -1730,41 +1898,29 @@ public class MainActivity extends Activity {
         headerDivider.setBackgroundColor(COLOR_BORDER);
         root.addView(headerDivider);
 
-        // منطقة الرسائل القابلة للتمرير
-        final ScrollView messagesScroll = new ScrollView(this);
-        messagesScroll.setLayoutParams(new LinearLayout.LayoutParams(
+        // منطقة الرسائل: تأخذ وزن 1 وتنكمش تلقائياً عند فتح الكيبورد
+        activeMessagesScrollView = new ScrollView(this);
+        activeMessagesScrollView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
         ));
-        messagesScroll.setPadding(dp(12), dp(12), dp(12), dp(12));
-        messagesScroll.setFillViewport(true);
+        activeMessagesScrollView.setPadding(dp(12), dp(12), dp(12), dp(12));
+        activeMessagesScrollView.setFillViewport(true);
 
-        final LinearLayout messagesList = new LinearLayout(this);
-        messagesList.setOrientation(LinearLayout.VERTICAL);
-        messagesScroll.addView(messagesList);
+        activeMessagesListView = new LinearLayout(this);
+        activeMessagesListView.setOrientation(LinearLayout.VERTICAL);
+        activeMessagesScrollView.addView(activeMessagesListView);
 
-        // تحميل الرسائل السابقة للغرفة
-        StringBuilder stored = roomMessagesStore.get(roomTag);
-        if (stored != null && stored.length() > 0) {
-            String[] lines = stored.toString().split("\n");
-            for (String line : lines) {
-                String[] parts = line.split("\\|", 3);
-                if (parts.length == 3) {
-                    boolean isMine = parts[0].equals(currentSenderName);
-                    messagesList.addView(createTelegramStyleBubble(parts[0], parts[2], parts[1], isMine));
-                }
-            }
-        }
+        renderRoomMessages(roomTag, loadLocalRoomMessages(roomTag), currentSenderHandle);
+        root.addView(activeMessagesScrollView);
 
-        root.addView(messagesScroll);
-
-        // شريط الكتابة السفلي بأسلوب التليجرام (مرئي وواضح عند فتح الكيبورد)
+        // شريط الكتابة السفلي: يبقى مرئياً فوق الكيبورد دائماً
         LinearLayout composerBar = new LinearLayout(this);
         composerBar.setOrientation(LinearLayout.HORIZONTAL);
         composerBar.setGravity(Gravity.BOTTOM);
         composerBar.setBackgroundColor(COLOR_SURFACE);
-        composerBar.setPadding(dp(10), dp(8), dp(10), dp(10));
+        composerBar.setPadding(dp(10), dp(8), dp(10), dp(8));
 
         final EditText messageInput = new EditText(this);
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -1772,7 +1928,7 @@ public class MainActivity extends Activity {
         messageInput.setLayoutParams(inputParams);
         messageInput.setMinHeight(dp(44));
         messageInput.setMaxLines(4);
-        messageInput.setHint("رسالة...");
+        messageInput.setHint("اكتب رسالتك...");
         messageInput.setHintTextColor(COLOR_TEXT_SECONDARY);
         messageInput.setTextColor(COLOR_TEXT_PRIMARY);
         messageInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
@@ -1780,17 +1936,18 @@ public class MainActivity extends Activity {
         messageInput.setBackground(createCardDrawable(COLOR_INPUT_BG, COLOR_BORDER, dp(18), 2));
         messageInput.setPadding(dp(14), dp(10), dp(14), dp(10));
 
-        // عند التركيز على حقل الكتابة، نمرر الرسائل للأسفل لكي يظهر ما تكتبه بوضوح مع الكيبورد
         messageInput.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    messagesScroll.postDelayed(new Runnable() {
+                if (hasFocus && activeMessagesScrollView != null) {
+                    activeMessagesScrollView.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            messagesScroll.fullScroll(View.FOCUS_DOWN);
+                            if (activeMessagesScrollView != null) {
+                                activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
+                            }
                         }
-                    }, 180);
+                    }, 220);
                 }
             }
         });
@@ -1804,24 +1961,28 @@ public class MainActivity extends Activity {
                 String text = messageInput.getText().toString().trim();
                 if (text.isEmpty()) return;
 
-                String nowTime = new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date());
-                messagesList.addView(createTelegramStyleBubble(currentSenderName, text, nowTime, true));
+                long nowMs = System.currentTimeMillis();
+                String nowTime = new SimpleDateFormat("hh:mm a", Locale.getDefault()).format(new Date(nowMs));
+                String msgId = "msg_" + nowMs + "_" + (100 + new Random().nextInt(899));
+
+                ChatMessageItem item = new ChatMessageItem(
+                        msgId,
+                        currentSenderName,
+                        currentSenderHandle,
+                        text,
+                        nowTime,
+                        nowMs
+                );
+
+                appendMessageToLocalStore(roomTag, item);
                 messageInput.setText("");
 
-                StringBuilder sb = roomMessagesStore.get(roomTag);
-                if (sb == null) {
-                    sb = new StringBuilder();
-                    roomMessagesStore.put(roomTag, sb);
-                }
-                if (sb.length() > 0) sb.append("\n");
-                sb.append(currentSenderName).append("|").append(nowTime).append("|").append(text.replace("\n", " "));
+                List<ChatMessageItem> currentList = loadLocalRoomMessages(roomTag);
+                renderRoomMessages(roomTag, currentList, currentSenderHandle);
 
-                messagesScroll.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        messagesScroll.fullScroll(View.FOCUS_DOWN);
-                    }
-                });
+                if (isCloudConfigured()) {
+                    pushMessageToCloud(roomTag, item);
+                }
             }
         });
 
@@ -1829,20 +1990,47 @@ public class MainActivity extends Activity {
         composerBar.addView(sendBtn);
         root.addView(composerBar);
 
-        messagesScroll.post(new Runnable() {
-            @Override
-            public void run() {
-                messagesScroll.fullScroll(View.FOCUS_DOWN);
-            }
-        });
-
+        pingPresenceAndFetchCloudData();
         return root;
+    }
+
+    private void renderRoomMessages(String roomTag, List<ChatMessageItem> messages, String currentSenderHandle) {
+        if (activeMessagesListView == null) return;
+        activeMessagesListView.removeAllViews();
+
+        if (messages == null || messages.isEmpty()) {
+            TextView emptyHint = new TextView(this);
+            emptyHint.setText("لا توجد رسائل بعد في " + roomTag + " — ابدأ أول رسالة");
+            emptyHint.setTextColor(COLOR_TEXT_SECONDARY);
+            emptyHint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            emptyHint.setGravity(Gravity.CENTER);
+            emptyHint.setPadding(dp(16), dp(40), dp(16), dp(20));
+            activeMessagesListView.addView(emptyHint);
+            return;
+        }
+
+        for (ChatMessageItem item : messages) {
+            boolean isOutgoing = !TextUtils.isEmpty(currentSenderHandle) && currentSenderHandle.equals(item.senderHandle);
+            activeMessagesListView.addView(createTelegramStyleBubble(item.senderName, item.text, item.timeText, isOutgoing));
+        }
+
+        if (activeMessagesScrollView != null) {
+            activeMessagesScrollView.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (activeMessagesScrollView != null) {
+                        activeMessagesScrollView.fullScroll(View.FOCUS_DOWN);
+                    }
+                }
+            });
+        }
     }
 
     private LinearLayout createTelegramStyleBubble(String senderName, String messageText, String timeText, boolean isOutgoing) {
         LinearLayout bubbleCard = new LinearLayout(this);
         bubbleCard.setOrientation(LinearLayout.VERTICAL);
-        bubbleCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+        bubbleCard.setMinimumWidth(dp(110));
+        bubbleCard.setPadding(dp(13), dp(9), dp(13), dp(8));
 
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1868,29 +2056,307 @@ public class MainActivity extends Activity {
             bubbleCard.addView(senderView);
         }
 
+        // صف أفقي يجمع النص والوقت معاً بشكل متقن حتى للرسائل القصيرة
+        LinearLayout bodyAndTimeRow = new LinearLayout(this);
+        bodyAndTimeRow.setOrientation(LinearLayout.HORIZONTAL);
+        bodyAndTimeRow.setGravity(Gravity.BOTTOM);
+        if (!isOutgoing) {
+            addTopMargin(bodyAndTimeRow, 2);
+        }
+
         TextView msgView = new TextView(this);
         msgView.setText(messageText);
         msgView.setTextColor(COLOR_TEXT_PRIMARY);
         msgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        LinearLayout.LayoutParams msgParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-        );
-        msgParams.setMargins(0, isOutgoing ? 0 : dp(2), 0, dp(3));
-        msgView.setLayoutParams(msgParams);
-        bubbleCard.addView(msgView);
+        msgView.setMaxWidth(dp(220));
 
         TextView metaView = new TextView(this);
         metaView.setText(isOutgoing ? (timeText + " ✓✓") : timeText);
         metaView.setTextColor(isOutgoing ? COLOR_ACCENT : COLOR_TEXT_SECONDARY);
         metaView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        metaView.setGravity(Gravity.END);
-        bubbleCard.addView(metaView);
+        metaView.setSingleLine(true);
+        LinearLayout.LayoutParams metaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        metaParams.setMarginStart(dp(10));
+        metaView.setLayoutParams(metaParams);
+
+        bodyAndTimeRow.addView(msgView);
+        bodyAndTimeRow.addView(metaView);
+        bubbleCard.addView(bodyAndTimeRow);
 
         return bubbleCard;
     }
 
-    // ==================== تبويب البروفايل (في المنتصف ومميز) ====================
+    // ==================== التخزين المحلي والمزامنة السحابية الحقيقية ====================
+    private List<ChatMessageItem> loadLocalRoomMessages(String roomTag) {
+        List<ChatMessageItem> list = new ArrayList<ChatMessageItem>();
+        String raw = prefs.getString(KEY_LOCAL_MESSAGES_PREFIX + getRoomKey(roomTag), "[]");
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                list.add(new ChatMessageItem(
+                        o.optString("id", ""),
+                        o.optString("senderName", ""),
+                        o.optString("senderHandle", ""),
+                        o.optString("text", ""),
+                        o.optString("timeText", ""),
+                        o.optLong("timestamp", 0L)
+                ));
+            }
+        } catch (Exception ignored) {
+        }
+        return list;
+    }
+
+    private void saveLocalRoomMessages(String roomTag, List<ChatMessageItem> list) {
+        JSONArray arr = new JSONArray();
+        try {
+            for (ChatMessageItem item : list) {
+                JSONObject o = new JSONObject();
+                o.put("id", item.id);
+                o.put("senderName", item.senderName);
+                o.put("senderHandle", item.senderHandle);
+                o.put("text", item.text);
+                o.put("timeText", item.timeText);
+                o.put("timestamp", item.timestamp);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        prefs.edit().putString(KEY_LOCAL_MESSAGES_PREFIX + getRoomKey(roomTag), arr.toString()).apply();
+    }
+
+    private void appendMessageToLocalStore(String roomTag, ChatMessageItem newItem) {
+        List<ChatMessageItem> existing = loadLocalRoomMessages(roomTag);
+        for (ChatMessageItem item : existing) {
+            if (!TextUtils.isEmpty(item.id) && item.id.equals(newItem.id)) {
+                return;
+            }
+        }
+        existing.add(newItem);
+        saveLocalRoomMessages(roomTag, existing);
+    }
+
+    private void pushMessageToCloud(final String roomTag, final ChatMessageItem item) {
+        if (!isCloudConfigured()) return;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String roomKey = getRoomKey(roomTag);
+                    JSONObject obj = new JSONObject();
+                    obj.put("id", item.id);
+                    obj.put("senderName", item.senderName);
+                    obj.put("senderHandle", item.senderHandle);
+                    obj.put("text", item.text);
+                    obj.put("timeText", item.timeText);
+                    obj.put("timestamp", item.timestamp);
+                    httpPutJson(FIREBASE_DB_URL + "/rooms/" + roomKey + "/messages/" + item.id + ".json", obj.toString());
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    private void pingPresenceAndFetchCloudData() {
+        final String devUid = prefs.getString(KEY_DEVICE_UID, "dev_unknown");
+        final String currentHandle = prefs.getString(KEY_USERNAME, "@mada_user");
+        final String currentRoomKey = activeGlobalRoomTag != null ? getRoomKey(activeGlobalRoomTag) : "hub";
+        final String currentRoomTag = activeGlobalRoomTag;
+
+        if (!isCloudConfigured()) {
+            // بدون خادم سحابي، المتصل الحقيقي على هذا الجهاز هو 1 فقط (بدون أرقام مزيفة)
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    updateOnlineCountersUI(1, 1, 1);
+                }
+            });
+            return;
+        }
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    long now = System.currentTimeMillis();
+                    JSONObject presenceObj = new JSONObject();
+                    presenceObj.put("handle", currentHandle);
+                    presenceObj.put("room", currentRoomKey);
+                    presenceObj.put("lastSeen", now);
+                    httpPutJson(FIREBASE_DB_URL + "/presence/" + devUid + ".json", presenceObj.toString());
+
+                    String presenceRaw = httpGet(FIREBASE_DB_URL + "/presence.json");
+                    int localCount = 0;
+                    int iraqCount = 0;
+                    int baghdadCount = 0;
+                    Set<String> activeDevices = new HashSet<String>();
+
+                    if (presenceRaw != null && !presenceRaw.equals("null") && presenceRaw.trim().startsWith("{")) {
+                        JSONObject allPres = new JSONObject(presenceRaw);
+                        JSONArray keys = allPres.names();
+                        if (keys != null) {
+                            for (int i = 0; i < keys.length(); i++) {
+                                String k = keys.getString(i);
+                                JSONObject p = allPres.optJSONObject(k);
+                                if (p != null) {
+                                    long seen = p.optLong("lastSeen", 0L);
+                                    if (now - seen <= ONLINE_PRESENCE_TTL_MS) {
+                                        activeDevices.add(k);
+                                        String r = p.optString("room", "");
+                                        if ("local_chat".equals(r)) localCount++;
+                                        if ("iraq".equals(r)) iraqCount++;
+                                        if ("baghdad".equals(r)) baghdadCount++;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    final int finalLocal = Math.max(localCount, activeDevices.size() > 0 ? 1 : 0);
+                    final int finalIraq = Math.max(iraqCount, activeDevices.size() > 0 ? 1 : 0);
+                    final int finalBaghdad = Math.max(baghdadCount, activeDevices.size() > 0 ? 1 : 0);
+
+                    List<ChatMessageItem> mergedMessages = null;
+                    if (currentRoomTag != null) {
+                        String msgsRaw = httpGet(FIREBASE_DB_URL + "/rooms/" + currentRoomKey + "/messages.json");
+                        List<ChatMessageItem> localList = loadLocalRoomMessages(currentRoomTag);
+                        Map<String, ChatMessageItem> byId = new HashMap<String, ChatMessageItem>();
+                        for (ChatMessageItem m : localList) {
+                            byId.put(m.id, m);
+                        }
+                        if (msgsRaw != null && !msgsRaw.equals("null") && msgsRaw.trim().startsWith("{")) {
+                            JSONObject msgsObj = new JSONObject(msgsRaw);
+                            JSONArray mKeys = msgsObj.names();
+                            if (mKeys != null) {
+                                for (int i = 0; i < mKeys.length(); i++) {
+                                    String mk = mKeys.getString(i);
+                                    JSONObject mo = msgsObj.optJSONObject(mk);
+                                    if (mo != null) {
+                                        String id = mo.optString("id", mk);
+                                        ChatMessageItem cm = new ChatMessageItem(
+                                                id,
+                                                mo.optString("senderName", ""),
+                                                mo.optString("senderHandle", ""),
+                                                mo.optString("text", ""),
+                                                mo.optString("timeText", ""),
+                                                mo.optLong("timestamp", 0L)
+                                        );
+                                        byId.put(id, cm);
+                                    }
+                                }
+                            }
+                        }
+                        mergedMessages = new ArrayList<ChatMessageItem>(byId.values());
+                        java.util.Collections.sort(mergedMessages, new java.util.Comparator<ChatMessageItem>() {
+                            @Override
+                            public int compare(ChatMessageItem a, ChatMessageItem b) {
+                                return Long.compare(a.timestamp, b.timestamp);
+                            }
+                        });
+                        saveLocalRoomMessages(currentRoomTag, mergedMessages);
+                    }
+
+                    final List<ChatMessageItem> finalRoomMsgs = mergedMessages;
+
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            updateOnlineCountersUI(finalLocal, finalIraq, finalBaghdad);
+                            if (currentRoomTag != null && finalRoomMsgs != null && activeGlobalRoomTag != null && activeGlobalRoomTag.equals(currentRoomTag)) {
+                                renderRoomMessages(currentRoomTag, finalRoomMsgs, currentHandle);
+                            }
+                        }
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+    }
+
+    private void updateOnlineCountersUI(int localCount, int iraqCount, int baghdadCount) {
+        TextView cLocal = hubRoomCounterViews.get("#دردشه محليه");
+        if (cLocal != null) cLocal.setText("👥 " + localCount + " متصل");
+
+        TextView cIraq = hubRoomCounterViews.get("#العراق");
+        if (cIraq != null) cIraq.setText("👥 " + iraqCount + " متصل");
+
+        TextView cBaghdad = hubRoomCounterViews.get("#بغداد");
+        if (cBaghdad != null) cBaghdad.setText("👥 " + baghdadCount + " متصل");
+
+        if (activeRoomOnlineCounterView != null && activeGlobalRoomTag != null) {
+            int count = 1;
+            if ("#دردشه محليه".equals(activeGlobalRoomTag)) count = localCount;
+            else if ("#العراق".equals(activeGlobalRoomTag)) count = iraqCount;
+            else if ("#بغداد".equals(activeGlobalRoomTag)) count = baghdadCount;
+            activeRoomOnlineCounterView.setText("● " + count + " متصل الآن");
+        }
+    }
+
+    private String encodeFirebaseKey(String input) {
+        try {
+            String cleaned = input.replace(".", "_dot_")
+                    .replace("#", "_")
+                    .replace("$", "_")
+                    .replace("[", "_")
+                    .replace("]", "_");
+            return URLEncoder.encode(cleaned, "UTF-8");
+        } catch (Exception e) {
+            return input.replaceAll("[^a-zA-Z0-9_]", "_");
+        }
+    }
+
+    private String httpGet(String urlStr) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
+                br.close();
+                return sb.toString();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    private void httpPutJson(String urlStr, String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            OutputStream os = conn.getOutputStream();
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+            os.close();
+            conn.getResponseCode();
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+    
+    // ==================== تبويب البروفايل ====================
     private View buildProfileTabView() {
         String firstName = prefs.getString(KEY_FIRST_NAME, "");
         String lastName = prefs.getString(KEY_LAST_NAME, "");
@@ -2025,7 +2491,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView desc = new TextView(this);
-        desc.setText("مساحة مخصصة لغرف الاتصال الجماعي في Mada. سنضيف ميزات الرومات الصوتية والجماعية في الخطوة القادمة.");
+        desc.setText("مساحة مخصصة لغرف الاتصال الجماعي في Mada.");
         desc.setTextColor(COLOR_TEXT_SECONDARY);
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         addTopMargin(desc, 8);
@@ -2056,7 +2522,7 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    // ==================== تبويب المشتريات (فارغ حالياً كما طُلب) ====================
+    // ==================== تبويب المشتريات ====================
     private View buildPurchasesEmptyTabView() {
         FrameLayout emptyRoot = new FrameLayout(this);
         emptyRoot.setBackgroundColor(COLOR_BG);
@@ -2086,7 +2552,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView desc = new TextView(this);
-        desc.setText("قسم المقاطع السريعة في Mada. جاهز لإضافة مشغل الفيديوهات والتفاعل في الخطوة القادمة.");
+        desc.setText("قسم المقاطع السريعة في Mada.");
         desc.setTextColor(COLOR_TEXT_SECONDARY);
         desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         addTopMargin(desc, 8);
@@ -2323,7 +2789,7 @@ public class MainActivity extends Activity {
         view.setLayoutParams(params);
     }
 
-        private int dp(int value) {
+    private int dp(int value) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP,
                 value,
@@ -2334,6 +2800,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopResendTimer();
+        syncHandler.removeCallbacks(syncRunnable);
         super.onDestroy();
     }
 }
